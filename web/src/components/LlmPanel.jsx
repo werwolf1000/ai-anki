@@ -7,7 +7,7 @@ import { Spinner, useToast } from "./ui";
 import { setIfChanged } from "../lib/poll";
 
 /** Модели ИИ: свой выбор для проверки ответов, локальная модель через приложение, провайдеры (админ). */
-export default function LlmPanel({ user }) {
+export default function LlmPanel({ user, config, setConfig }) {
   const toast = useToast();
   const [st, setSt] = useState(null);
   const [form, setForm] = useState(null); // правка/добавление провайдера
@@ -125,7 +125,9 @@ export default function LlmPanel({ user }) {
                       <button className="btn-ghost px-2 py-1 text-xs" onClick={() => test(p.id)} disabled={t?.busy}>
                         {t?.busy ? <Spinner className="h-3 w-3" /> : <Plug className="h-3 w-3" />} Проверить
                       </button>
-                      {!p.builtin && (
+                      {p.builtin ? (
+                        <button className="rounded p-1 text-zinc-500 hover:text-white" aria-label="Изменить подключение Ollama" onClick={() => setForm({ id: p.id, builtin: true })}><Pencil className="h-3.5 w-3.5" /></button>
+                      ) : (
                         <>
                           <button className="rounded p-1 text-zinc-500 hover:text-white" title="Изменить" onClick={() => setForm({ ...p, api_key: "" })}><Pencil className="h-3.5 w-3.5" /></button>
                           <button className="rounded p-1 text-zinc-500 hover:text-rose-300" title="Удалить" onClick={() => remove(p)}><Trash2 className="h-3.5 w-3.5" /></button>
@@ -133,6 +135,8 @@ export default function LlmPanel({ user }) {
                       )}
                     </div>
                     {t && !t.busy && <TestLine t={t} />}
+                    {p.builtin && form?.builtin && <ConnectionSettings fields={OLLAMA_FIELDS} config={config}
+                      onClose={() => setForm(null)} onSaved={(next) => { setConfig(next); setForm(null); load(); }} />}
                   </div>
                 );
               })}
@@ -154,10 +158,123 @@ export default function LlmPanel({ user }) {
               })}
             </div>
           </div>
-          {form && <ProviderForm form={form} setForm={setForm} onSaved={() => { setForm(null); load(); }} />}
+          {form && !form.builtin && <ProviderForm form={form} setForm={setForm} onSaved={() => { setForm(null); load(); }} />}
+          <details className="rounded-xl border border-white/10 p-4">
+            <summary className="cursor-pointer text-sm font-semibold">Таймаут, распознавание речи и видео</summary>
+            <ConnectionSettings fields={SERVICE_FIELDS} config={config} onSaved={setConfig} />
+            <div className="mt-4"><ThresholdCard value={config.video_min_sim} onSaved={setConfig} /></div>
+          </details>
         </div>
       )}
     </motion.section>
+  );
+}
+
+const OLLAMA_FIELDS = [
+  ["ollama_url", "Адрес Ollama"], ["model", "Основная модель"], ["api_key", "API-ключ Ollama", "password"],
+  ["textbook_model", "Модель Ollama для статей (пусто — основная)"], ["embed_model", "Модель эмбеддингов"],
+];
+const SERVICE_FIELDS = [
+  ["timeout", "Таймаут подключения, с", "number"],
+  ["asr_url", "Адрес Whisper"], ["asr_user", "Логин Whisper"], ["asr_password", "Пароль Whisper", "password"],
+  ["video_language", "Язык видео для Whisper (пусто — авто, ru, en…)"],
+];
+
+function ConnectionSettings({ fields, config, onSaved, onClose }) {
+  const toast = useToast();
+  const [changes, setChanges] = useState({});
+  const [busy, setBusy] = useState(false);
+  async function save(e) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const { config: next } = await api("/api/config", { method: "POST", body: changes });
+      setChanges({});
+      onSaved(next);
+      toast("Настройки сохранены", "success");
+    } catch (err) { toast(err.message, "error"); }
+    finally { setBusy(false); }
+  }
+  return <form className="mt-3 space-y-3" onSubmit={save}>
+    <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
+      {fields.map(([key, label, type = "text"]) => <label key={key}>
+        <span className="label">{label}</span>
+        <input type={type} className="input text-sm" autoComplete="off" min={type === "number" ? 1 : undefined} required={type === "number"}
+          value={changes[key] ?? config[key] ?? ""} onChange={(e) => setChanges({ ...changes, [key]: e.target.value })} />
+      </label>)}
+    </fieldset>
+    <div className="flex gap-2">
+      <button className="btn-primary" disabled={busy || !Object.keys(changes).length}>{busy && <Spinner />}Сохранить</button>
+      {onClose && <button type="button" className="btn-ghost" onClick={onClose}>Закрыть</button>}
+    </div>
+  </form>;
+}
+
+const DEFAULT_SIM = 0.45;
+
+/** Порог сходства «урок ↔ видео»: ниже — больше видео в статьях, выше — только точные совпадения. */
+function ThresholdCard({ value, onSaved }) {
+  const toast = useToast();
+  const saved = value !== "" && value != null && Number.isFinite(Number(value)) ? Number(value) : DEFAULT_SIM;
+  const [v, setV] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setV(saved), [saved]);
+  const label = v >= 0.6 ? "только очень точные совпадения" : v >= 0.5 ? "строго" : v >= 0.42 ? "сбалансированно" : v >= 0.35 ? "мягко — возможны лишние видео" : "очень мягко — много лишних";
+
+  async function save(next) {
+    setBusy(true);
+    try {
+      const { config } = await api("/api/config", { method: "POST", body: { video_min_sim: next == null ? "" : String(next) } });
+      toast(next == null ? "Порог сброшен на 0.45" : `Порог сходства: ${next}`, "success");
+      onSaved(config);
+    } catch (e) {
+      toast(e.message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mb-4 rounded-xl border border-white/[0.06] bg-white/[0.02] p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <div className="text-sm font-semibold">Насколько видео должно совпадать с уроком</div>
+          <div className="text-xs text-zinc-500">
+            Косинусное сходство расшифровки с темой урока. Своя тема обычно даёт 0.6–0.8, соседние — до 0.48.
+          </div>
+        </div>
+        <div className="text-right">
+          <input type="number" step="0.01" aria-label="Числовой порог сходства видео" className="input w-24 text-right font-mono"
+            value={v} onChange={(e) => setV(e.target.value === "" ? "" : Number(e.target.value))} />
+          <div className="text-[11px] text-zinc-400">{label}</div>
+        </div>
+      </div>
+      <div className="mt-3 flex items-center gap-3">
+        <span className="text-[11px] text-zinc-500">больше видео</span>
+        <input
+          aria-label="Порог сходства видео с уроком"
+          type="range"
+          min="0.25"
+          max="0.8"
+          step="0.01"
+          value={v}
+          onChange={(e) => setV(Number(e.target.value))}
+          className="h-1.5 flex-1 cursor-pointer accent-violet-400"
+        />
+        <span className="text-[11px] text-zinc-500">точнее</span>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button className="btn-primary px-3 py-1.5 text-xs" disabled={busy || v === "" || Math.abs(v - saved) < 0.001} onClick={() => save(Number(v.toFixed(2)))}>
+          {busy ? <Spinner className="h-3.5 w-3.5" /> : null} Применить
+        </button>
+        {Math.abs(saved - DEFAULT_SIM) > 0.001 && (
+          <button className="btn-ghost px-3 py-1.5 text-xs" disabled={busy} onClick={() => save(null)}>Сбросить (0.45)</button>
+        )}
+        <span className="text-[11px] text-zinc-500">
+          Действует сразу при открытии статей; ручной выбор видео в уроке («Видео урока» под статьёй) важнее порога.
+        </span>
+      </div>
+    </div>
   );
 }
 

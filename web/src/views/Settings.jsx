@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
-import { Activity, Database, DownloadCloud, KeyRound, LogOut, Monitor, Save, Server, SlidersHorizontal, Sparkles, Square, UserRound } from "lucide-react";
+import { Activity, Database, DownloadCloud, KeyRound, LogOut, Monitor, Save, SlidersHorizontal, Sparkles, Square, UserRound } from "lucide-react";
 import { api, getServer } from "../lib/api";
 import { isDesktop } from "../lib/desktop";
 import { Spinner, useToast } from "../components/ui";
@@ -16,30 +16,15 @@ const STUDY_FIELDS = [
   { key: "auto_advance_sec", label: "Автопереход, с (0 — выкл.)", min: 0, max: 10 },
 ];
 
-const ADMIN_FIELDS = [
-  { key: "ollama_url", label: "Ollama URL" },
-  { key: "model", label: "Модель" },
-  { key: "api_key", label: "API-ключ", type: "password" },
-  { key: "timeout", label: "Таймаут, с", type: "number" },
-  { key: "asr_url", label: "ASR URL (Whisper)" },
-  { key: "asr_user", label: "ASR логин" },
-  { key: "asr_password", label: "ASR пароль", type: "password" },
-  { key: "embed_model", label: "Модель эмбеддингов (учебник)" },
-  { key: "textbook_model", label: "Модель статей учебника (пусто — основная)" },
-  { key: "video_min_sim", label: "Порог сходства видео с уроком (пусто — 0.45)" },
-  { key: "video_language", label: "Язык видео для Whisper (пусто — авто, ru, en…)" },
-];
-
 export default function Settings({ user, setUser, config, setConfig, onLogout }) {
   const toast = useToast();
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState(false);
   const [profile, setProfile] = useState(user.display_name || "");
   const [pw, setPw] = useState({ old_password: "", new_password: "" });
 
   useEffect(() => {
-    if (config) setForm({ ...config });
+    if (config) setForm((current) => current || { ...config });
   }, [config]);
 
   const set = (k, num) => (e) => setForm((f) => ({ ...f, [k]: num ? Number(e.target.value) : e.target.value }));
@@ -49,26 +34,14 @@ export default function Settings({ user, setUser, config, setConfig, onLogout })
     try {
       const body = { code_editor_theme: form.code_editor_theme, asr_language: form.asr_language, asr_correct: form.asr_correct !== false };
       STUDY_FIELDS.forEach((f) => (body[f.key] = Math.max(f.min, Math.min(f.max, Number(form[f.key]) || 0))));
-      if (user.is_admin) ADMIN_FIELDS.forEach((f) => (body[f.key] = f.type === "number" ? Number(form[f.key]) : String(form[f.key] ?? "").trim()));
       const r = await api("/api/config", { method: "POST", body });
       setConfig(r.config);
+      setForm(r.config);
       toast("Настройки сохранены", "success");
     } catch (e) {
       toast(e.message, "error");
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function testOllama() {
-    setTesting(true);
-    try {
-      const r = await api("/api/ollama/test", { method: "POST" });
-      toast(r.detail, r.ok ? "success" : "error");
-    } catch (e) {
-      toast(e.message, "error");
-    } finally {
-      setTesting(false);
     }
   }
 
@@ -141,23 +114,6 @@ export default function Settings({ user, setUser, config, setConfig, onLogout })
         </div>
       </Section>
 
-      {user.is_admin && (
-        <Section icon={Server} title="Сервер (только администратор)" delay={0.05}>
-          <p className="mb-4 text-xs text-zinc-500">Общие для всех пользователей: модель, которая проверяет ответы, и распознавание речи.</p>
-          <div className="grid gap-4 sm:grid-cols-2">
-            {ADMIN_FIELDS.map((f) => (
-              <div key={f.key}>
-                <label className="label" htmlFor={f.key}>{f.label}</label>
-                <input id={f.key} type={f.type || "text"} className="input" value={form[f.key] ?? ""} onChange={set(f.key, f.type === "number")} autoComplete="off" />
-              </div>
-            ))}
-          </div>
-          <button className="btn-ghost mt-4" onClick={testOllama} disabled={testing}>
-            {testing ? <Spinner /> : <Activity className="h-4 w-4" />} Проверить Ollama
-          </button>
-        </Section>
-      )}
-
       <div className="sticky bottom-24 z-10 flex justify-end md:bottom-4">
         <motion.button whileTap={{ scale: 0.97 }} className="btn-primary px-6" onClick={save} disabled={saving}>
           {saving ? <Spinner /> : <Save className="h-4 w-4" />} Сохранить
@@ -186,7 +142,7 @@ export default function Settings({ user, setUser, config, setConfig, onLogout })
         </Section>
       </div>
 
-      <LlmPanel user={user} />
+      <LlmPanel user={user} config={config} setConfig={setConfig} />
       <KnowledgePanel isAdmin={user.is_admin} />
       {user.is_admin && <BookDecksPanel />}
       {user.is_admin && <VideoLibrary />}
