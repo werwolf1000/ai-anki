@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { ArrowLeft, Check, CheckCheck, ChevronRight, Download, FileCode2, FilePlus2, Folder, FolderPlus, History, MessageCircle, Pencil, Play, Save, Send, Square, Terminal, Trash2, X } from "lucide-react";
 import { api, getServer, getToken } from "../lib/api";
 import { Spinner, useToast } from "../components/ui";
+import { ProjectActions, ProjectPicker } from "../components/LessonProjects";
 
 const CodeEditor = lazy(() => import("../components/CodeEditor"));
 const language = (path) => ({ py: "python", php: "php", js: "javascript", json: "json", html: "html", css: "css", md: "markdown", csv: "plaintext" }[path.split(".").pop()] || "plaintext");
@@ -20,32 +21,52 @@ function decode(data) { return Uint8Array.from(atob(data), (c) => c.charCodeAt(0
 export default function Practice({ route, navigate, userId, config }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
-  useEffect(() => { api("/api/practice").then(setData).catch((e) => setError(e.message)); }, [route.project]);
-  if (route.project) return <Workspace key={`${userId}:${route.project}`} id={route.project} userId={userId} config={config} onBack={() => navigate({ view: "practice", track: route.track })} />;
+  const [picking, setPicking] = useState(false);
+  useEffect(() => {
+    if (route.project) return;
+    let active = true;
+    setData(null); setError("");
+    api("/api/practice").then((r) => { if (active) setData(r); }).catch((e) => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, [route.project, userId]);
+  if (route.project) return <Workspace key={`${userId}:${route.project}`} id={route.project} userId={userId} config={config}
+    backLabel={route.lesson ? "К теме" : "Все проекты"}
+    onBack={() => navigate(route.lesson ? { view: "textbook", book: route.book, lesson: route.lesson } : { view: "practice", track: route.track })} />;
   if (error) return <p role="alert">{error}</p>;
   if (!data) return <Spinner className="h-6 w-6" />;
   const projects = data.projects.filter((p) => !route.track || p.track === route.track);
+  const tracks = new Map([["", "Все проекты"], ["python", "Python"], ["php", "PHP"]]);
+  for (const p of data.projects) if (!tracks.has(p.track)) tracks.set(p.track, p.book_title);
+  function changeProject(id, detach) {
+    setData((d) => ({ ...d, projects: detach ? d.projects.map((p) => p.id === id ? { ...p, lesson: null } : p) : d.projects.filter((p) => p.id !== id) }));
+    if (!detach && route.track && projects.length === 1) navigate({ view: "practice" });
+  }
   return <div className="space-y-6">
-    <div><h1 className="text-3xl font-bold tracking-tight">Проектная практика</h1><p className="mt-2 max-w-2xl text-zinc-400">Создавайте работающие программы по этапам. Пишите код, запускайте проверки и разбирайте решения с наставником.</p></div>
-    <div className="flex flex-wrap gap-2" role="group" aria-label="Язык проектов">
-      {[["", "Все проекты"], ["python", "Python"], ["php", "PHP"]].map(([id, title]) => <button key={id} className={route.track === id || (!id && !route.track) ? "btn-primary" : "btn-ghost"} onClick={() => navigate({ view: "practice", track: id })}>{title}</button>)}
+    <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-3xl font-bold tracking-tight">Проектная практика</h1>
+      <button className="btn-primary" aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Закрыть выбор темы" : "Новый проект по теме"}</button></div>
+    {picking && <ProjectPicker onCreated={(p) => { setPicking(false); navigate({ view: "practice", project: p.id, track: p.track }); }} />}
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Направление проектов">
+      {Array.from(tracks).map(([id, title]) => <button key={id} className={route.track === id || (!id && !route.track) ? "btn-primary" : "btn-ghost"} onClick={() => navigate({ view: "practice", track: id })}>{title}</button>)}
     </div>
     {!data.runner_configured && <div className="rounded-xl border border-amber-400/20 bg-amber-400/5 p-4 text-sm text-amber-200">Среда запуска пока не подключена. Можно писать и сохранять код, общаться с наставником и скачивать проект. Для запуска администратору нужно подключить сервис практики.</div>}
     <div className="grid gap-4 lg:grid-cols-2">{projects.map((p) => {
       const progress = data.progress[p.id];
       const done = progress?.completed || 0;
-      return <button key={p.id} className="group rounded-2xl border border-white/10 bg-ink-900 p-5 text-left transition-colors hover:border-violet-400/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-400" onClick={() => navigate({ view: "practice", project: p.id, track: p.track })}>
-        <div className="flex items-center justify-between text-xs text-zinc-400"><span>{p.track === "php" ? "PHP 8" : "Python"} · главы {p.chapters.join(", ")}</span><span>{done}/{p.steps.length} этапов</span></div>
+      return <article key={p.id} className="rounded-2xl border border-white/10 bg-ink-900 p-5">
+        <button className="group block w-full text-left" onClick={() => navigate({ view: "practice", project: p.id, track: p.track })}>
+        <div className="flex items-center justify-between gap-2 text-xs text-zinc-400"><span>{p.generated ? `${p.book_title} · ${p.lesson || "Вне темы"}` : `${p.track === "php" ? "PHP 8" : "Python"} · главы ${p.chapters.join(", ")}`}</span><span>{done}/{p.steps.length} этапов</span></div>
         <h2 className="mt-3 flex items-center gap-2 text-xl font-semibold"><FileCode2 className="h-5 w-5 text-violet-300" />{p.title}</h2>
         <p className="mt-2 min-h-12 text-sm leading-relaxed text-zinc-400">{p.description}</p>
         <div className="mt-5 flex items-center justify-between"><span className="text-sm text-violet-300">{done === p.steps.length ? "Вернуться к проекту" : progress ? "Продолжить" : "Начать проект"}</span><ChevronRight className="h-4 w-4 text-zinc-500 group-hover:text-violet-300" /></div>
         <div className="mt-3 h-1 overflow-hidden rounded-full bg-white/5"><div className="h-full bg-violet-400" style={{ width: `${100 * done / p.steps.length}%` }} /></div>
-      </button>;
+        </button>
+        {p.generated && <div className="mt-4"><ProjectActions project={p} userId={userId} onChange={changeProject} /></div>}
+      </article>;
     })}</div>
   </div>;
 }
 
-function Workspace({ id, userId, config, onBack }) {
+function Workspace({ id, userId, config, onBack, backLabel }) {
   const toast = useToast();
   const [project, setProject] = useState(null), [workspace, setWorkspace] = useState(null);
   const [files, setFiles] = useState({}), [folders, setFolders] = useState([]), [active, setActive] = useState("");
@@ -186,7 +207,7 @@ function Workspace({ id, userId, config, onBack }) {
     await save(); setPatch(null); toast("Предложение применено и сохранено", "success");
   });
 
-  if (loadError) return <div role="alert"><p>{loadError}</p><button className="btn-ghost mt-3" onClick={onBack}>К проектам</button></div>;
+  if (loadError) return <div role="alert"><p>{loadError}</p><button className="btn-ghost mt-3" onClick={onBack}>{backLabel}</button></div>;
   if (!project || !workspace) return <Spinner className="h-6 w-6" />;
   const isDirty = !equal({ files, folders }, saved.current);
   const passed = run?.result?.passed && run.step === step && run.revision === workspace.revision && !isDirty;
@@ -197,7 +218,7 @@ function Workspace({ id, userId, config, onBack }) {
 
   return <div className="space-y-4">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <div><button className="mb-2 flex items-center gap-1 text-sm text-zinc-400 hover:text-white" onClick={() => act(async () => { await save(); onBack(); })}><ArrowLeft className="h-4 w-4" /> Все проекты</button><h1 className="text-2xl font-bold">{project.title}</h1></div>
+      <div><button className="mb-2 flex items-center gap-1 text-sm text-zinc-400 hover:text-white" onClick={() => act(async () => { await save(); onBack(); })}><ArrowLeft className="h-4 w-4" /> {backLabel}</button><h1 className="text-2xl font-bold">{project.title}</h1></div>
       <div className="flex flex-wrap items-center gap-2">
         <span className={`mr-2 text-xs ${saveError ? "text-rose-300" : "text-zinc-500"}`} aria-live="polite">{saveState}</span>
         <button className="btn-ghost" disabled={busy} onClick={() => act(save)} title="Сохранить"><Save className="h-4 w-4" /><span className="sr-only">Сохранить</span></button>
@@ -207,8 +228,8 @@ function Workspace({ id, userId, config, onBack }) {
     </header>
     {saveError && <div role="alert" className="rounded-lg bg-rose-500/10 p-3 text-sm text-rose-200">{saveError} <button className="underline" onClick={() => download(id + "-draft.json", JSON.stringify(draft.current, null, 2), "application/json")}>Скачать черновик</button></div>}
     {oldDraft && <div className="rounded-lg bg-amber-400/10 p-3 text-sm text-amber-200">Найден локальный черновик другой версии. <button className="underline" onClick={() => download(id + "-draft.json", JSON.stringify(oldDraft, null, 2), "application/json")}>Скачать черновик</button><button className="ml-4 underline" onClick={() => setOldDraft(null)}>Скрыть</button></div>}
-    {!configured && <p className="rounded-lg border border-amber-400/20 px-4 py-3 text-sm text-amber-200">Запуск ещё не подключён администратором. Файлы и общение с наставником доступны.</p>}
-    <nav className="flex flex-wrap gap-2" aria-label="Этапы проекта">{project.steps.map((s, i) => <button key={s.title} disabled={i > Object.keys(workspace.completed).length} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm disabled:opacity-40 ${step === i ? "border-violet-400/50 bg-violet-400/10 text-violet-200" : "border-white/10 text-zinc-400"}`} onClick={() => setStep(i)}>{workspace.completed[i] ? <Check className="h-4 w-4 text-emerald-400" /> : <span className="text-xs">{i + 1}</span>}{s.title}</button>)}</nav>
+    {project.runtime && !configured && <p className="rounded-lg border border-amber-400/20 px-4 py-3 text-sm text-amber-200">Запуск ещё не подключён администратором. Файлы и общение с наставником доступны.</p>}
+    <nav className="flex flex-wrap gap-2" aria-label="Этапы проекта">{project.steps.map((s, i) => <button key={i} disabled={i > Object.keys(workspace.completed).length} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-sm disabled:opacity-40 ${step === i ? "border-violet-400/50 bg-violet-400/10 text-violet-200" : "border-white/10 text-zinc-400"}`} onClick={() => setStep(i)}>{workspace.completed[i] ? <Check className="h-4 w-4 text-emerald-400" /> : <span className="text-xs">{i + 1}</span>}{s.title}</button>)}</nav>
     <section className="rounded-xl border border-white/10 bg-ink-900 px-5 py-4"><h2 className="font-semibold">{project.steps[step].title}</h2><p className="mt-2 max-w-4xl text-sm leading-relaxed text-zinc-300">{project.steps[step].task}</p></section>
 
     <div className="grid items-start gap-3 lg:grid-cols-[190px_minmax(0,1fr)] 2xl:grid-cols-[190px_minmax(0,1fr)_350px]">
@@ -219,17 +240,17 @@ function Workspace({ id, userId, config, onBack }) {
       <div className="min-w-0 space-y-3">
         <section className="overflow-hidden rounded-xl border border-white/10 bg-ink-900">
           <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2"><span className="truncate font-mono text-xs text-zinc-300">{active}</span><div className="flex shrink-0 gap-3"><button aria-label="Переименовать файл" title="Переименовать файл" onClick={() => { setName(active); setModal("rename"); }}><Pencil className="h-3.5 w-3.5 text-zinc-400" /></button><button aria-label="Удалить файл" title="Удалить файл" onClick={removeFile}><Trash2 className="h-3.5 w-3.5 text-zinc-400" /></button></div></div>
-          <Suspense fallback={<div className="p-8"><Spinner /></div>}><CodeEditor key={`${id}/${active}`} value={files[active] || ""} onChange={(content) => setFiles((current) => ({ ...current, [active]: content }))} language={language(active)} theme={config?.code_editor_theme || "dark"} onSubmit={() => start("test")} height={440} /></Suspense>
+          <Suspense fallback={<div className="p-8"><Spinner /></div>}><CodeEditor key={`${id}/${active}`} value={files[active] || ""} onChange={(content) => setFiles((current) => ({ ...current, [active]: content }))} language={language(active)} theme={config?.code_editor_theme || "dark"} onSubmit={() => { if ((!project.runtime || configured) && !busy && !running(run)) start("test"); }} height={440} /></Suspense>
         </section>
         <section className="overflow-hidden rounded-xl border border-white/10 bg-ink-900">
           <div className="flex flex-wrap items-center gap-2 border-b border-white/10 p-3">
-            <button className="btn-primary" disabled={!configured || busy || running(run)} onClick={() => start("run")}><Play className="h-4 w-4" /> Запустить</button>
-            <button className="btn-ghost" disabled={!configured || busy || running(run)} onClick={() => start("test")}><CheckCheck className="h-4 w-4" /> Проверить этап</button>
+            {project.runtime && <button className="btn-primary" disabled={!configured || busy || running(run)} onClick={() => start("run")}><Play className="h-4 w-4" /> Запустить</button>}
+            <button className="btn-ghost" disabled={(!!project.runtime && !configured) || busy || running(run)} onClick={() => start("test")}><CheckCheck className="h-4 w-4" /> {project.runtime ? "Проверить этап" : "Проверить этап с ИИ"}</button>
             {running(run) && <button className="btn-ghost" onClick={() => act(async () => setRun(await api(`/api/practice/runs/${run.id}`, { method: "DELETE" })))}><Square className="h-4 w-4" /> Стоп</button>}
             {run && <span className="ml-auto text-xs text-zinc-400" aria-live="polite">{statusLabel[run.result.status]} · версия {run.revision}</span>}
           </div>
           <div className="flex gap-4 border-b border-white/5 px-4 py-2 text-xs"><button className={tab === "output" ? "text-violet-300" : "text-zinc-400"} onClick={() => setTab("output")}>Вывод</button><button disabled={!preview} className={`disabled:opacity-30 ${tab === "preview" ? "text-violet-300" : "text-zinc-400"}`} onClick={() => setTab("preview")}>Предпросмотр</button></div>
-          {tab === "preview" && preview ? <><p className="px-4 py-2 text-xs text-zinc-500">HTML-ответ последнего запуска. Формы и скрипты отключены.</p><iframe title="Предпросмотр проекта" sandbox="" srcDoc={previewDoc} className="h-80 w-full bg-white" /></> : <pre className="min-h-32 max-h-80 overflow-auto whitespace-pre-wrap break-words p-4 font-mono text-xs leading-relaxed text-zinc-300">{run?.result?.output || "Запустите программу или проверьте текущий этап. Результат появится здесь."}</pre>}
+          {tab === "preview" && preview ? <><p className="px-4 py-2 text-xs text-zinc-500">HTML-ответ последнего запуска. Формы и скрипты отключены.</p><iframe title="Предпросмотр проекта" sandbox="" srcDoc={previewDoc} className="h-80 w-full bg-white" /></> : <pre className="min-h-32 max-h-80 overflow-auto whitespace-pre-wrap break-words p-4 font-mono text-xs leading-relaxed text-zinc-300">{run?.result?.output || "Проверьте текущий этап. Результат появится здесь."}</pre>}
           {pollError && <p role="alert" className="px-4 pb-3 text-xs text-amber-300">{pollError}</p>}
           {run && (run.revision !== workspace.revision || isDirty) && <p className="px-4 pb-3 text-xs text-amber-300">Код изменён после этого запуска. Для завершения этапа проверьте текущую версию.</p>}
           {artifacts.length > 0 && <div className="flex flex-wrap gap-2 border-t border-white/5 p-3">{artifacts.map((a) => <button className="chip text-xs" key={a.name} onClick={() => download(a.name, decode(a.data))}><Download className="mr-1 inline h-3 w-3" />{a.name}</button>)}</div>}
@@ -248,7 +269,7 @@ function Workspace({ id, userId, config, onBack }) {
       </aside>
     </div>
 
-    {modal && <Modal title={modal === "folder" ? "Новая папка" : modal === "rename" ? "Переименовать файл" : "Новый файл"} onClose={() => setModal(null)}><form onSubmit={createPath}><label className="text-sm text-zinc-300">Путь внутри проекта<input autoFocus className="input mt-2 w-full" value={name} onChange={(e) => setName(e.target.value)} placeholder={modal === "folder" ? "src/services" : project.track === "php" ? "src/Service.php" : "src/service.py"} /></label><button className="btn-primary mt-4" type="submit">{modal === "rename" ? "Переименовать" : "Создать"}</button></form></Modal>}
+    {modal && <Modal title={modal === "folder" ? "Новая папка" : modal === "rename" ? "Переименовать файл" : "Новый файл"} onClose={() => setModal(null)}><form onSubmit={createPath}><label className="text-sm text-zinc-300">Путь внутри проекта<input autoFocus className="input mt-2 w-full" value={name} onChange={(e) => setName(e.target.value)} placeholder={modal === "folder" ? "src/services" : project.entrypoint || "notes.md"} /></label><button className="btn-primary mt-4" type="submit">{modal === "rename" ? "Переименовать" : "Создать"}</button></form></Modal>}
     {snapshots && <Modal title="Предыдущие версии" onClose={() => setSnapshots(null)}>{!snapshots.length ? <p className="text-sm text-zinc-400">Версии появятся после сохранения изменений.</p> : <div className="space-y-2">{snapshots.map((s) => <button key={s.id} disabled={busy} className="flex w-full justify-between rounded-lg border border-white/10 p-3 text-sm hover:bg-white/5" onClick={() => act(async () => { if (!window.confirm(`Восстановить версию ${s.revision}? Текущая версия сохранится в истории.`)) return; const ws = await save(); install(await api(`/api/practice/${id}/restore`, { method: "POST", body: { snapshot: s.id, revision: ws.revision } })); setSnapshots(null); })}><span>Версия {s.revision}</span><span className="text-zinc-500">{new Date(s.created).toLocaleString()}</span></button>)}</div>}</Modal>}
     {patch && <Modal title="Предложение наставника" onClose={() => setPatch(null)} wide><p className="mb-4 text-sm text-zinc-400">Просмотрите изменения перед применением. Предыдущая версия останется в истории.</p>{patch.patches.map((p) => <div key={p.path} className="mb-4"><h3 className="mb-2 font-mono text-sm">{p.path}</h3><div className="grid gap-2 md:grid-cols-2"><div><p className="text-xs text-zinc-500">Сейчас</p><pre className="max-h-64 overflow-auto rounded-lg bg-black/30 p-3 text-xs">{files[p.path] ?? "Новый файл"}</pre></div><div><p className="text-xs text-zinc-500">Предлагается</p><pre className="max-h-64 overflow-auto rounded-lg bg-emerald-400/5 p-3 text-xs">{p.content}</pre></div></div></div>)}<button disabled={busy || isDirty || patch.revision !== workspace.revision} className="btn-primary" onClick={applyPatch}>Применить изменения</button>{(isDirty || patch.revision !== workspace.revision) && <p className="mt-2 text-sm text-amber-300">Проект изменился. Попросите наставника обновить предложение.</p>}</Modal>}
   </div>;

@@ -17,6 +17,7 @@ from server.practice_contract import validate_files
 from server.practice_projects import catalog
 from server.practice_store import Conflict, PracticeStore
 from server.practice_worker import archive_for, create_app, DockerExecutor, Job, JobIn
+from server.syllabus import get_syllabus
 
 
 class FakeWorker:
@@ -77,6 +78,71 @@ class PracticeApiTest(unittest.TestCase):
         detail = self.client.get('/api/practice/php-cart').json()
         self.assertIn('src/Cart.php', detail['workspace']['files'])
         self.assertNotIn('solution', detail['project'])
+
+    def generate(self, book='python', **overrides):
+        lesson = get_syllabus(book).lesson_titles()[0]
+        self.services.books = SimpleNamespace(lock=threading.RLock())
+        self.services.lesson_context = lambda sy, title: 'Lesson material'
+        self.services.textbook_llm = lambda: self.llm
+        assignment = dict(title='Lesson project', description='Build a report.',
+                          steps=[dict(title='Report', task='Summarize the input.')],
+                          files={'main.py': '# TODO'}, checks='print("AI_ANKI_CHECK_OK:0")')
+        self.llm.stream.return_value = [json.dumps(assignment | overrides)]
+        return self.client.post('/api/practice/lesson', json={'book': book, 'lesson': lesson})
+
+    def test_personal_project_lifecycle(self):
+        project = self.generate().json()
+        second = self.generate().json()
+        url = '/api/practice/' + project['id']
+        query = {'book': project['book'], 'lesson': project['lesson']}
+        def linked():
+            return [p['id'] for p in self.client.get('/api/practice/lesson', params=query).json()]
+        self.assertCountEqual(linked(), [project['id'], second['id']])
+        self.assertNotIn('checks', project)
+        self.assertNotIn('files', project)
+        ws = self.workspace(project['id'])
+        ws['files']['notes.md'] = 'personal'
+        self.assertEqual(self.save(ws, project['id']).status_code, 200)
+        run = self.perform_run(self.workspace(project['id']), project=project['id'])
+        self.ctx.user.id = 2
+        self.assertEqual(linked(), [])
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.delete(url + '/lesson').status_code, 404)
+        self.assertEqual(self.client.delete(url).status_code, 404)
+        self.ctx.user.id = 1
+        self.assertEqual(self.client.delete(url + '/lesson').status_code, 200)
+        self.assertEqual(linked(), [second['id']])
+        self.assertEqual(self.workspace(project['id'])['files']['notes.md'], 'personal')
+        listed = self.client.get('/api/practice').json()['projects']
+        self.assertIsNone(next(p for p in listed if p['id'] == project['id'])['lesson'])
+        stale = self.store.project(1, project['id'])
+        self.assertEqual(self.client.delete(url).status_code, 200)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.store.history(1, project['id']), [])
+        self.assertNotIn(project['id'], self.store.progress(1))
+        self.assertEqual(self.client.get('/api/practice/runs/' + run['id']).status_code, 404)
+        with self.assertRaises(KeyError):
+            self.store.workspace(1, stale)
+        self.assertEqual(self.client.delete('/api/practice/python-tasks').status_code, 404)
+
+    def test_generation_failure_leaves_lesson_empty(self):
+        self.assertEqual(self.generate(files={'notes.md': 'Missing entrypoint'}).status_code, 502)
+        self.assertEqual(self.generate(files={'../main.py': 'bad'}).status_code, 502)
+        self.assertEqual(self.generate(steps=[]).status_code, 502)
+        self.assertEqual(self.store.lesson_projects(1), [])
+        self.assertEqual(self.client.post('/api/practice/lesson', json={'book': 'python', 'lesson': 'missing'}).status_code, 404)
+
+    def test_written_project_review_without_worker_and_lesson_edits(self):
+        self.worker.configured = False
+        project = self.generate('scrum', files={'report.md': '# Report'}).json()
+        self.store.change_lesson('scrum', project['lesson'], 'Renamed')
+        self.assertEqual(self.store.lesson_projects(1, 'scrum', 'Renamed')[0]['id'], project['id'])
+        self.llm.stream.return_value = [json.dumps({'passed': True, 'feedback': 'Criteria met.'})]
+        run = self.perform_run(self.workspace(project['id']), project=project['id'])
+        self.assertTrue(run['result']['passed'])
+        self.assertEqual(self.worker.payloads, [])
+        self.store.change_lesson('scrum', 'Renamed', None)
+        self.assertIsNone(self.store.project(1, project['id'])['lesson'])
 
     def test_save_conflict_and_user_isolation(self):
         ws = self.workspace(); ws['files']['notes.txt'] = 'private'

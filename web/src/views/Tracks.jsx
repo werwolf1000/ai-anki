@@ -174,7 +174,7 @@ function TrackDetail({ trackId, decks, onBack, onStart, onRead, onBook, onDeck, 
   useEffect(() => {
     let cancelled = false;
     setProjects([]);
-    if (["python", "php"].includes(trackId)) api("/api/practice").then((data) => {
+    api("/api/practice").then((data) => {
       if (!cancelled) setProjects(data.projects.filter((p) => p.track === trackId));
     }).catch(() => {});
     return () => { cancelled = true; };
@@ -273,7 +273,7 @@ function TrackDetail({ trackId, decks, onBack, onStart, onRead, onBook, onDeck, 
         </div>
       </motion.section>
 
-      {["python", "php"].includes(t.id) && <section className="glass flex flex-wrap items-center justify-between gap-4 p-5"><div><h2 className="flex items-center gap-2 font-semibold"><Terminal className="h-5 w-5 text-violet-300" /> Проектная практика</h2><p className="mt-1 text-sm text-zinc-400">Четыре проекта: файлы, запуск, проверки по этапам и AI-наставник.</p></div><button className="btn-primary" onClick={() => onPractice(t.id)}>Открыть проекты</button></section>}
+      {projects.length > 0 && <section className="glass flex flex-wrap items-center justify-between gap-4 p-5"><div><h2 className="flex items-center gap-2 font-semibold"><Terminal className="h-5 w-5 text-violet-300" /> Проектная практика</h2><p className="mt-1 text-sm text-zinc-400">Готовые проекты и личные задания по темам учебника.</p></div><button className="btn-primary" onClick={() => onPractice(t.id)}>Открыть проекты</button></section>}
 
       {t.book && (
         <section className="glass p-5 sm:p-6">
@@ -294,6 +294,9 @@ function TrackDetail({ trackId, decks, onBack, onStart, onRead, onBook, onDeck, 
                       <button className="min-w-0 flex-1 text-left text-sm text-zinc-300 hover:text-white" onClick={() => onBook(t.book.id, ls.title)}>{ls.title}</button>
                       <button className="chip text-xs disabled:opacity-40" disabled={!t.book.decks.qa} onClick={() => onDeck(t.book.decks.qa, ls.title)} aria-label={`Вопросы: ${ls.title}`}>{ls.qa} вопросов</button>
                       <button className="chip text-xs disabled:opacity-40" disabled={!t.book.decks.live} onClick={() => onDeck(t.book.decks.live, ls.title)} aria-label={`Практика: ${ls.title}`}>{ls.live} {t.book.is_code ? "live-coding" : "заданий"}</button>
+                      {projects.filter((p) => p.book === t.book.id && p.lesson === ls.title).map((p) => (
+                        <button key={p.id} className="w-full text-left text-sm text-violet-300 hover:underline" onClick={() => onPractice(t.id, p.id)}>Проект: {p.title}</button>
+                      ))}
                     </div>
                   ))}
                   {projects.filter((p) => p.chapters.includes(chapterIndex + 1)).map((p) => <button key={p.id} className="flex w-full items-center gap-2 rounded-lg bg-violet-400/5 px-3 py-3 text-left text-sm text-violet-300 hover:bg-violet-400/10" onClick={() => onPractice(t.id, p.id)}><Terminal className="h-4 w-4 shrink-0" />Проект: {p.title}</button>)}

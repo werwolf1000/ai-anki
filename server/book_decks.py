@@ -583,6 +583,8 @@ class BookDecks:
         videos = getattr(self.services, "videos", None)
         if videos:
             videos.rename_lesson(sy.key, old, new)
+        if practice := getattr(self.services, "practice", None):
+            practice.change_lesson(sy.id, old, new)
         self._rewrite_marks(sy.key, lambda m: {(new if k == old else k): v for k, v in m.items()})
 
     def _delete_lesson_data(self, sy: Syllabus, lesson: str) -> None:
@@ -593,6 +595,8 @@ class BookDecks:
         videos = getattr(self.services, "videos", None)
         if videos:
             videos.delete_lesson(sy.key, lesson)
+        if practice := getattr(self.services, "practice", None):
+            practice.change_lesson(sy.id, lesson, None)
         self._rewrite_marks(sy.key, lambda m: {k: v for k, v in m.items() if k != lesson})
 
     def _rewrite_marks(self, key: str, fn) -> None:

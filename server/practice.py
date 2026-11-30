@@ -15,9 +15,16 @@ from pydantic import BaseModel, Field
 
 from server.kb_sources import sources_for_deck
 from server.knowledge import ThinkFilter
+from server.lesson_projects import generate_project, review_submission
+from server.syllabus import all_syllabi, get_syllabus
 from server.practice_contract import validate_files
 from server.practice_projects import catalog, public_project
 from server.practice_store import Conflict, PracticeStore
+
+
+class LessonProjectIn(BaseModel):
+    book: str = Field(min_length=1, max_length=200)
+    lesson: str = Field(min_length=1, max_length=500)
 
 
 class SaveIn(BaseModel):
@@ -115,16 +122,19 @@ def build_router(services, current_ctx, worker=None):
     store = PracticeStore(services.data_dir / 'practice.db')
     worker = worker or WorkerClient()
     busy, lock = set(), threading.Lock()
+    generating = set()
     router.practice_store = store
+    services.practice = store
 
-    def project_for(id):
-        if id not in projects:
+    def project_for(id, ctx):
+        project = projects.get(id) or store.project(ctx.user.id, id)
+        if project is None:
             raise HTTPException(404, 'Проект не найден')
-        return projects[id]
+        return project
 
-    def checked(fn, *args):
+    def checked(fn, *args, **kwargs):
         try:
-            return fn(*args)
+            return fn(*args, **kwargs)
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
         except Conflict as exc:
@@ -143,13 +153,51 @@ def build_router(services, current_ctx, worker=None):
                 if exc.status_code != 410:
                     raise
                 result = {'status': 'failed', 'passed': False, 'output': exc.detail}
-            return store.update_run(user, run['id'], result=result)
+            return checked(store.update_run, user, run['id'], result=result)
         return run
 
     @router.get('')
     def list_projects(ctx=Depends(current_ctx)):
-        return {'projects': list(map(public_project, projects.values())), 'progress': store.progress(ctx.user.id),
+        return {'projects': store.lesson_projects(ctx.user.id) + list(map(public_project, projects.values())), 'progress': store.progress(ctx.user.id),
                 'runner_configured': worker.configured}
+
+    @router.get('/topics')
+    def topics(ctx=Depends(current_ctx)):
+        return [{'id': sy.id, 'title': sy.title, 'lessons': sy.lesson_titles()} for sy in all_syllabi()]
+
+    @router.get('/lesson')
+    def attached(book: str, lesson: str, ctx=Depends(current_ctx)):
+        return store.lesson_projects(ctx.user.id, book, lesson)
+
+    @router.post('/lesson')
+    def generate(body: LessonProjectIn, ctx=Depends(current_ctx)):
+        sy = get_syllabus(body.book)
+        if sy is None or body.lesson not in sy.lesson_titles():
+            raise HTTPException(404, 'Урок не найден')
+        user = ctx.user.id
+        with lock:
+            if user in generating:
+                raise HTTPException(409, 'Ваш проект ещё создаётся')
+            generating.add(user)
+        try:
+            previous = [p['title'] for p in store.lesson_projects(user, body.book, body.lesson)]
+            try:
+                project = generate_project(services, sy, body.lesson, previous)
+            except Exception as exc:
+                raise HTTPException(502, 'Не удалось создать проект. Проверьте модель учебника и попробуйте ещё раз.') from exc
+            with services.books.lock:
+                current = get_syllabus(body.book)
+                if current is None or body.lesson not in current.lesson_titles():
+                    raise HTTPException(409, 'Урок изменился во время генерации. Выберите тему ещё раз.')
+                return public_project(store.add_project(user, body.book, body.lesson, project))
+        finally:
+            with lock:
+                generating.discard(user)
+
+    @router.delete('/{id}/lesson')
+    def detach(id: str, ctx=Depends(current_ctx)):
+        checked(store.remove_project, ctx.user.id, id, True)
+        return {'ok': True}
 
     @router.get('/runs/{run_id}')
     def get_run(run_id: str, ctx=Depends(current_ctx)):
@@ -166,27 +214,32 @@ def build_router(services, current_ctx, worker=None):
 
     @router.get('/{id}')
     def get_project(id: str, ctx=Depends(current_ctx)):
-        project = project_for(id)
+        project = project_for(id, ctx)
         run = store.recent_run(ctx.user.id, id)
-        return {'project': public_project(project), 'workspace': store.workspace(ctx.user.id, project),
+        return {'project': public_project(project), 'workspace': checked(store.workspace, ctx.user.id, project),
                 'run': public_run(run) if run else None, 'runner_configured': worker.configured}
+
+    @router.delete('/{id}')
+    def delete_project(id: str, ctx=Depends(current_ctx)):
+        checked(store.remove_project, ctx.user.id, id)
+        return {'ok': True}
 
     @router.put('/{id}')
     def save_project(id: str, body: SaveIn, ctx=Depends(current_ctx)):
-        return checked(store.save, ctx.user.id, project_for(id), body.files, body.folders, body.revision)
+        return checked(store.save, ctx.user.id, project_for(id, ctx), body.files, body.folders, body.revision)
 
     @router.get('/{id}/history')
     def history(id: str, ctx=Depends(current_ctx)):
-        project_for(id)
+        project_for(id, ctx)
         return {'snapshots': store.history(ctx.user.id, id)}
 
     @router.post('/{id}/restore')
     def restore(id: str, body: RestoreIn, ctx=Depends(current_ctx)):
-        return checked(store.restore, ctx.user.id, project_for(id), body.snapshot, body.revision)
+        return checked(store.restore, ctx.user.id, project_for(id, ctx), body.snapshot, body.revision)
 
     @router.get('/{id}/export')
     def export(id: str, ctx=Depends(current_ctx)):
-        workspace = store.workspace(ctx.user.id, project_for(id))
+        workspace = checked(store.workspace, ctx.user.id, project_for(id, ctx))
         output = io.BytesIO()
         with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
             for path in workspace['folders']:
@@ -197,10 +250,19 @@ def build_router(services, current_ctx, worker=None):
 
     @router.post('/{id}/runs')
     def start(id: str, body: RunIn, ctx=Depends(current_ctx)):
-        project = project_for(id)
-        workspace = store.workspace(ctx.user.id, project)
+        project = project_for(id, ctx)
+        workspace = checked(store.workspace, ctx.user.id, project)
         if body.step >= len(project['steps']) or body.step > len(workspace['completed']):
             raise HTTPException(422, 'Сначала завершите предыдущие этапы')
+        if not project['runtime']:
+            if body.action != 'test':
+                raise HTTPException(422, 'Для этого проекта доступна проверка по критериям этапа')
+            run, workspace = checked(store.new_run, ctx.user.id, project, body.action, body.step, body.revision)
+            try:
+                result = review_submission(services.check_client(ctx), project, body.step, workspace['files'])
+            except Exception:
+                result = {'status': 'failed', 'passed': False, 'output': 'Не удалось проверить работу. Повторите проверку.'}
+            return public_run(checked(store.update_run, ctx.user.id, run['id'], result))
         if not worker.configured:
             raise HTTPException(503, 'Среда запуска ещё не подключена. Файлы проекта можно редактировать и сохранять.')
         run, workspace = checked(store.new_run, ctx.user.id, project, body.action, body.step, body.revision)
@@ -208,9 +270,9 @@ def build_router(services, current_ctx, worker=None):
             remote = worker.request('POST', '/jobs', {'runtime': project['runtime'], 'files': workspace['files'],
                 'folders': workspace['folders'], 'checks': project['checks'], 'entrypoint': project['entrypoint'],
                 'action': body.action, 'step': body.step})
-            run = store.update_run(ctx.user.id, run['id'], remote_id=remote['id'])
+            run = checked(store.update_run, ctx.user.id, run['id'], remote_id=remote['id'])
         except Exception:
-            store.update_run(ctx.user.id, run['id'], result={'status': 'failed', 'output': 'Не удалось начать выполнение. Повторите запуск.'})
+            checked(store.update_run, ctx.user.id, run['id'], {'status': 'failed', 'output': 'Не удалось начать выполнение. Повторите запуск.'})
             raise
         return public_run(run)
 
@@ -219,12 +281,12 @@ def build_router(services, current_ctx, worker=None):
         if len(body.explanation.strip()) < 30:
             raise HTTPException(422, 'Кратко объясните своё решение: хотя бы 30 символов')
         run = refresh(ctx.user.id, checked(store.run, ctx.user.id, body.run_id))
-        return checked(store.complete, ctx.user.id, project_for(id), run['id'], body.explanation.strip())
+        return checked(store.complete, ctx.user.id, project_for(id, ctx), run['id'], body.explanation.strip())
 
     @router.post('/{id}/mentor')
     def mentor(id: str, body: MentorIn, ctx=Depends(current_ctx)):
-        project = project_for(id)
-        workspace = store.workspace(ctx.user.id, project)
+        project = project_for(id, ctx)
+        workspace = checked(store.workspace, ctx.user.id, project)
         if body.step >= len(project['steps']) or body.step > len(workspace['completed']):
             raise HTTPException(422, 'Этап недоступен')
         if body.revision != workspace['revision']:
@@ -243,7 +305,7 @@ def build_router(services, current_ctx, worker=None):
             result = json.dumps(public_run(run), ensure_ascii=False)[:10000] if run else 'Запусков ещё не было'
             context = dict(project=public_project(project), step=body.step, revision=workspace['revision'], files=files,
                            last_run=result, documentation=material, mode=body.mode)
-            if body.mode == 'solution':
+            if body.mode == 'solution' and 'solution' in project:
                 context['reference'] = project['solution']
             messages = [{'role': 'system', 'content': MENTOR}, {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}]
             messages += [{'role': m['role'], 'content': m['message']} for m in workspace['chat'][-12:]]

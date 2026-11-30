@@ -37,8 +37,49 @@ class PracticeStore:
                 id TEXT PRIMARY KEY, user_id INTEGER, project TEXT, revision INTEGER,
                 digest TEXT, action TEXT, step INTEGER, remote_id TEXT, result TEXT, created TEXT);
             CREATE INDEX IF NOT EXISTS practice_runs_owner ON runs(user_id, project, created);
+            CREATE TABLE IF NOT EXISTS lesson_projects (
+                id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, book TEXT NOT NULL,
+                lesson TEXT, definition TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS lesson_projects_owner ON lesson_projects(user_id, book, lesson);
         ''')
         self.db.commit()
+
+    def add_project(self, user, book, lesson, project):
+        with self.lock, self.db:
+            self.db.execute('INSERT INTO lesson_projects VALUES (?,?,?,?,?)',
+                            (project['id'], user, book, lesson, json.dumps(project, ensure_ascii=False)))
+        return dict(project, book=book, lesson=lesson)
+
+    def lesson_projects(self, user, book=None, lesson=None):
+        query = """SELECT book, lesson, json_remove(definition, '$.files', '$.checks') AS info
+                   FROM lesson_projects WHERE user_id=?"""
+        args = [user]
+        if book is not None:
+            query += ' AND book=? AND lesson=?'
+            args.extend((book, lesson))
+        with self.lock:
+            return [dict(json.loads(row['info']), book=row['book'], lesson=row['lesson'])
+                    for row in self.db.execute(query + ' ORDER BY rowid DESC', args)]
+
+    def project(self, user, project_id):
+        with self.lock:
+            row = self.db.execute('SELECT * FROM lesson_projects WHERE user_id=? AND id=?',
+                                  (user, project_id)).fetchone()
+            if row:
+                return dict(json.loads(row['definition']), book=row['book'], lesson=row['lesson'])
+
+    def change_lesson(self, book, old, new):
+        with self.lock, self.db:
+            self.db.execute('UPDATE lesson_projects SET lesson=? WHERE book=? AND lesson=?', (new, book, old))
+
+    def remove_project(self, user, project_id, detach=False):
+        with self.lock, self.db:
+            action = 'UPDATE lesson_projects SET lesson=NULL' if detach else 'DELETE FROM lesson_projects'
+            if not self.db.execute(action + ' WHERE user_id=? AND id=?', (user, project_id)).rowcount:
+                raise KeyError('Личный проект не найден')
+            if not detach:
+                for table in ('workspaces', 'snapshots', 'runs'):
+                    self.db.execute(f'DELETE FROM {table} WHERE user_id=? AND project=?', (user, project_id))
 
     def workspace(self, user: int, project: dict):
         with self.lock, self.db:
@@ -46,9 +87,14 @@ class PracticeStore:
 
     def _workspace(self, user, project):
         # Caller owns the lock and transaction; do not commit nested writes.
-        self.db.execute('INSERT OR IGNORE INTO workspaces VALUES (?,?,?,?,?,?,?,?)',
-                        (user, project['id'], json.dumps(project['files']), '[]', 0, '{}', '[]', now()))
-        row = dict(self.db.execute('SELECT * FROM workspaces WHERE user_id=? AND project=?', (user, project['id'])).fetchone())
+        self.db.execute('INSERT OR IGNORE INTO workspaces SELECT ?,?,?,?,?,?,?,? WHERE ?=0 OR EXISTS '
+                        '(SELECT 1 FROM lesson_projects WHERE user_id=? AND id=?)',
+                        (user, project['id'], json.dumps(project['files']), '[]', 0, '{}', '[]', now(),
+                         bool(project.get('generated')), user, project['id']))
+        record = self.db.execute('SELECT * FROM workspaces WHERE user_id=? AND project=?', (user, project['id'])).fetchone()
+        if not record:
+            raise KeyError('Проект удалён')
+        row = dict(record)
         for key in ('files', 'folders', 'completed', 'chat'):
             row[key] = json.loads(row[key])
         row.pop('user_id')
@@ -121,7 +167,8 @@ class PracticeStore:
     def update_run(self, user, run, result=None, remote_id=None):
         with self.lock, self.db:
             if result is not None:
-                self.db.execute('UPDATE runs SET result=? WHERE id=? AND user_id=?', (json.dumps(result), run, user))
+                self.db.execute("UPDATE runs SET result=? WHERE id=? AND user_id=? AND json_extract(result, '$.status') != 'cancelled'",
+                                (json.dumps(result), run, user))
             if remote_id is not None:
                 self.db.execute('UPDATE runs SET remote_id=? WHERE id=? AND user_id=?', (remote_id, run, user))
             return self.run(user, run)

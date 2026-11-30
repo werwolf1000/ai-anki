@@ -11,6 +11,7 @@ import { extractHeadings, RichText } from "../lib/richtext";
 import { EmptyState, Spinner, useToast } from "../components/ui";
 import { fmtTime, videoFileUrl } from "../components/VideoLibrary";
 import LessonQuiz from "../components/LessonQuiz";
+import LessonProjects from "../components/LessonProjects";
 
 export default function Textbook({ user, decks, reloadDecks, onStart, route = {}, navigate }) {
   const toast = useToast();
@@ -283,6 +284,7 @@ export default function Textbook({ user, decks, reloadDecks, onStart, route = {}
               onWritten={() => updateTopic(topic, { has_article: true })}
               onStart={onStart}
               onOpenDeck={openDeck}
+              onOpenProject={(p) => navigate({ view: "practice", project: p.id, book: p.book, lesson: p.lesson })}
               onCardsChanged={() => { loadBook(); reloadDecks?.().catch?.(() => {}); }}
             />
           )}
@@ -547,7 +549,7 @@ function CardsPanel({ bookId, isCode, targets = { qa: 8, live: 3 }, topics, onDo
   );
 }
 
-function Article({ user, deck, deckId, topic, info, bookInfo, bookDecks = {}, onRead, onWritten, onStart, onOpenDeck, onCardsChanged }) {
+function Article({ user, deck, deckId, topic, info, bookInfo, bookDecks = {}, onRead, onWritten, onStart, onOpenDeck, onOpenProject, onCardsChanged }) {
   const toast = useToast();
   const [content, setContent] = useState("");
   const [sources, setSources] = useState([]);
@@ -803,6 +805,7 @@ function Article({ user, deck, deckId, topic, info, bookInfo, bookDecks = {}, on
 
         {status === "done" && user.is_admin && <LessonVideos deckId={deckId} topic={topic} sources={sources} onChanged={() => generate(false)} />}
         {bookInfo && <LessonQuiz book={bookInfo.id} lesson={topic} />}
+        {bookInfo && <LessonProjects key={bookInfo.id} book={bookInfo.id} lesson={topic} userId={user.id} onOpen={onOpenProject} />}
         {status === "done" && <AskBox deckId={deckId} topic={topic} lang={lang} />}
       </div>
       <FloatingPlayer />
