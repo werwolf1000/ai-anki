@@ -7,7 +7,7 @@ import statistics
 import time
 from collections import Counter, defaultdict
 from html.parser import HTMLParser
-from typing import Protocol
+from typing import Callable, Protocol
 
 import requests
 
@@ -16,10 +16,16 @@ class VacancySourceError(ValueError):
     pass
 
 
+class VacancyRefreshCancelled(VacancySourceError):
+    pass
+
+
 class VacancySource(Protocol):
     id: str
 
-    def fetch(self, profession: dict, *, limit: int = 40, since: str | None = None) -> tuple[list[dict], int]: ...
+    def fetch(self, profession: dict, *, limit: int = 40, since: str | None = None,
+              on_progress: Callable[[int, int], None] | None = None,
+              should_cancel: Callable[[], bool] | None = None) -> tuple[list[dict], int]: ...
 
 
 class _PlainText(HTMLParser):
@@ -145,7 +151,9 @@ class HeadHunterSource:
             raise VacancySourceError(f"Регион «{region}» не найден однозначно в справочнике HeadHunter.")
         return str(matches[0]["id"])
 
-    def fetch(self, profession: dict, *, limit: int = 40, since: str | None = None) -> tuple[list[dict], int]:
+    def fetch(self, profession: dict, *, limit: int = 40, since: str | None = None,
+              on_progress: Callable[[int, int], None] | None = None,
+              should_cancel: Callable[[], bool] | None = None) -> tuple[list[dict], int]:
         if "hh" not in profession.get("sources", []):
             raise VacancySourceError("HeadHunter не выбран как источник для профессии.")
         area_id = self._area_id(profession.get("region") or "")
@@ -156,6 +164,8 @@ class HeadHunterSource:
         found = 0
         vacancies: dict[str, dict] = {}
         for query in queries:
+            if should_cancel and should_cancel():
+                raise VacancyRefreshCancelled("Обновление отменено пользователем")
             if len(vacancies) >= limit:
                 break
             params = {"text": query, "per_page": min(50, limit), "page": 0,
@@ -167,6 +177,8 @@ class HeadHunterSource:
             result = self._get("/vacancies", params)
             found += int(result.get("found") or 0)
             for item in result.get("items", []):
+                if should_cancel and should_cancel():
+                    raise VacancyRefreshCancelled("Обновление отменено пользователем")
                 if len(vacancies) >= limit:
                     break
                 external_id = str(item.get("id") or "")
@@ -179,6 +191,10 @@ class HeadHunterSource:
                     time.sleep(self.delay)
                 detail = self._get(f"/vacancies/{external_id}")
                 vacancies[external_id] = normalize_hh_vacancy(item, detail)
+                if on_progress:
+                    on_progress(len(vacancies), limit)
+        if should_cancel and should_cancel():
+            raise VacancyRefreshCancelled("Обновление отменено пользователем")
         return list(vacancies.values()), found
 
 

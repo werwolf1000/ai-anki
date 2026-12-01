@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from server.interview_training_store import InterviewTrainingStore
-from server.job_market import HeadHunterSource, VacancySourceError, market_summary
+from server.job_market import HeadHunterSource, VacancyRefreshCancelled, VacancySourceError, market_summary
 
 
 class FakeResponse:
@@ -57,6 +57,14 @@ class JobMarketTest(unittest.TestCase):
         with self.assertRaisesRegex(VacancySourceError, "ограничил доступ"):
             adapter.fetch({"title": "Python", "search_queries": ["Python"], "sources": ["hh"]})
         self.assertEqual(len(session.calls), 1)
+
+    def test_cancelled_fetch_makes_no_network_request(self):
+        session = FakeSession([])
+        adapter = HeadHunterSource(session, delay=0)
+        with self.assertRaises(VacancyRefreshCancelled):
+            adapter.fetch({"title": "Python", "search_queries": ["Python"], "sources": ["hh"]},
+                          should_cancel=lambda: True)
+        self.assertEqual(session.calls, [])
 
     def test_salary_groups_do_not_mix_currency_region_or_tax(self):
         def vacancy(region, currency, gross, low, high):
@@ -111,6 +119,25 @@ class JobMarketTest(unittest.TestCase):
                 self.assertEqual(store.vacancies(1, "track:python")[0]["title"], "New title")
                 self.assertEqual(store.vacancies(2, "track:python"), [])
                 self.assertEqual(store.db.execute("SELECT first_seen_at FROM market_vacancies").fetchone()[0], before)
+            finally:
+                store.db.close()
+
+    def test_cancelled_refresh_cannot_write_partial_vacancies(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp)
+            tracks = path / "tracks.json"
+            tracks.write_text('{"tracks": [{"id":"python","title":"Python-разработчик","decks":[]}]}', encoding="utf-8")
+            store = InterviewTrainingStore(path / "training.db", tracks)
+            try:
+                refresh = store.begin_refresh(1, "track:python", "hh", 40)
+                store.progress_refresh(refresh, 3, 40)
+                self.assertFalse(store.cancel_refresh(2, "track:python", refresh))
+                self.assertTrue(store.cancel_refresh(1, "track:python", refresh))
+                store.complete_refresh(refresh, 1, "track:python",
+                                       [{"source": "hh", "external_id": "1", "title": "Partial"}], 1)
+                self.assertEqual(store.vacancies(1, "track:python"), [])
+                self.assertEqual(store.last_refresh(1, "track:python")["status"], "cancelled")
+                self.assertEqual(store.last_refresh(1, "track:python")["processed_count"], 3)
             finally:
                 store.db.close()
 

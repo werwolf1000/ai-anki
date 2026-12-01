@@ -128,9 +128,16 @@ export default function InterviewTraining({ navigate, user, config }) {
     setMarketError("");
     try {
       setMarket(await api(`/api/interview-training/market/${activeMarketProfession}/refresh`, { method: "POST" }));
-      toast("Вакансии обновлены", "success");
+      toast("Обновление вакансий запущено", "success");
     } catch (e) { setMarketError(e.message); }
     finally { setMarketBusy(false); }
+  }
+
+  async function cancelMarketRefresh() {
+    if (!market?.refresh?.id) return;
+    try { await api(`/api/interview-training/market/${activeMarketProfession}/refresh/${market.refresh.id}`, { method: "DELETE" });
+      setMarket(await api(`/api/interview-training/market/${activeMarketProfession}`)); }
+    catch (e) { setMarketError(e.message); }
   }
 
   function openForm(profession = null) {
@@ -231,8 +238,8 @@ export default function InterviewTraining({ navigate, user, config }) {
           className="mt-1 block min-w-64 rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-white">
           {professions.map((profession) => <option key={profession.id} value={profession.id}>{profession.title}</option>)}
         </select></label>
-        <button className="btn-primary flex items-center gap-2" disabled={!activeMarketProfession || marketBusy} onClick={refreshMarket}>
-          <RefreshCw className={`h-4 w-4 ${marketBusy ? "animate-spin" : ""}`} /> {marketBusy ? "Загружаем…" : "Обновить вакансии"}</button></div>
+        <button className="btn-primary flex items-center gap-2" disabled={!activeMarketProfession || marketBusy || market?.refresh?.status === "running"} onClick={refreshMarket}>
+          <RefreshCw className={`h-4 w-4 ${marketBusy || market?.refresh?.status === "running" ? "animate-spin" : ""}`} /> {marketBusy || market?.refresh?.status === "running" ? "Загружаем…" : "Обновить вакансии"}</button></div>
       {marketError && <p role="alert" className="rounded-xl border border-rose-500/20 bg-rose-500/10 p-3 text-sm text-rose-200">{marketError}</p>}
       {!market ? <Spinner className="h-6 w-6" /> : <>
         <div className="grid gap-3 sm:grid-cols-3">{[
@@ -242,6 +249,10 @@ export default function InterviewTraining({ navigate, user, config }) {
         ].map(([label, value]) => <div key={label} className="rounded-xl border border-white/10 bg-ink-900 p-4">
           <div className="text-xs text-zinc-400">{label}</div><div className="mt-2 text-xl font-semibold">{value}</div></div>)}</div>
         {market.refresh?.status === "failed" && <p className="rounded-xl bg-amber-400/10 p-3 text-sm text-amber-200">Последнее обновление не удалось: {market.refresh.error}</p>}
+        {market.refresh?.status === "cancelled" && <p className="rounded-xl bg-white/5 p-3 text-sm text-zinc-300">Обновление отменено. Ранее загруженные вакансии сохранены.</p>}
+        {market.refresh?.status === "running" && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-400/20 bg-violet-400/5 p-3 text-sm">
+          <span>Обработано {market.refresh.processed_count || 0} из {market.refresh.target_count || "заданного лимита"} вакансий</span>
+          <button className="btn-ghost" onClick={cancelMarketRefresh}>Остановить обновление</button></div>}
         {market.summary.insufficient_data && <p className="rounded-xl bg-amber-400/10 p-3 text-sm text-amber-200">Данных мало для уверенных выводов. Загрузите вакансии и проверяйте размер каждой выборки.</p>}
         <p className="text-xs text-zinc-500">Период публикаций: {market.summary.period_start?.slice(0, 10) || "нет данных"} — {market.summary.period_end?.slice(0, 10) || "нет данных"}. Грейд определён по названию и опыту, это оценка системы.</p>
         <section className="space-y-3 rounded-2xl border border-white/10 bg-ink-900 p-5"><h2 className="text-lg font-semibold">Зарплаты</h2>

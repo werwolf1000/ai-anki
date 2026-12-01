@@ -67,6 +67,8 @@ class InterviewTrainingStore:
                     finished_at TEXT,
                     found_count INTEGER NOT NULL DEFAULT 0,
                     imported_count INTEGER NOT NULL DEFAULT 0,
+                    processed_count INTEGER NOT NULL DEFAULT 0,
+                    target_count INTEGER NOT NULL DEFAULT 0,
                     error TEXT
                 );
                 CREATE INDEX IF NOT EXISTS market_refreshes_profession
@@ -149,6 +151,11 @@ class InterviewTrainingStore:
                 );
                 CREATE INDEX IF NOT EXISTS training_plans_owner ON training_plans(user_id, updated_at);
             """)
+            refresh_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(market_refreshes)")}
+            if "processed_count" not in refresh_columns:
+                self.db.execute("ALTER TABLE market_refreshes ADD COLUMN processed_count INTEGER NOT NULL DEFAULT 0")
+            if "target_count" not in refresh_columns:
+                self.db.execute("ALTER TABLE market_refreshes ADD COLUMN target_count INTEGER NOT NULL DEFAULT 0")
             self.db.execute("""INSERT OR IGNORE INTO interview_market_settings VALUES (1, 1, 24, 40)""")
             self.db.execute("""UPDATE market_refreshes SET status='failed', finished_at=?,
                 error='Обновление прервано перезапуском сервера' WHERE status='running'""", (utc_now(),))
@@ -168,7 +175,7 @@ class InterviewTrainingStore:
                         document["goal"] = {key: goal.get(key) for key in SESSION_GOAL_FIELDS}
                         self.db.execute("""UPDATE training_sessions SET document=?, revision=revision+1
                             WHERE id=?""", (json.dumps(document, ensure_ascii=False), row["id"]))
-            self.db.execute("PRAGMA user_version = 8")
+            self.db.execute("PRAGMA user_version = 9")
         self.sync_tracks(tracks_path)
 
     def sync_tracks(self, tracks_path: Path) -> None:
@@ -288,17 +295,37 @@ class InterviewTrainingStore:
                 AND status='complete' ORDER BY started_at DESC LIMIT 1""", (user_id, profession_id)).fetchone()
         return dict(row) if row else None
 
-    def begin_refresh(self, user_id: int, profession_id: str, source: str) -> str:
+    def begin_refresh(self, user_id: int, profession_id: str, source: str, target_count: int = 0) -> str:
         refresh_id = secrets.token_hex(12)
         with self.lock, self.db:
-            self.db.execute("INSERT INTO market_refreshes(id,user_id,profession_id,source,status,started_at) VALUES (?,?,?,?,?,?)",
-                            (refresh_id, user_id, profession_id, source, "running", utc_now()))
+            self.db.execute("""INSERT INTO market_refreshes
+                (id,user_id,profession_id,source,status,started_at,target_count) VALUES (?,?,?,?,?,?,?)""",
+                (refresh_id, user_id, profession_id, source, "running", utc_now(), target_count))
         return refresh_id
+
+    def refresh_status(self, refresh_id: str) -> str | None:
+        with self.lock:
+            row = self.db.execute("SELECT status FROM market_refreshes WHERE id=?", (refresh_id,)).fetchone()
+        return row["status"] if row else None
+
+    def progress_refresh(self, refresh_id: str, processed_count: int, target_count: int) -> None:
+        with self.lock, self.db:
+            self.db.execute("""UPDATE market_refreshes SET processed_count=?, target_count=?
+                WHERE id=? AND status='running'""", (processed_count, target_count, refresh_id))
+
+    def cancel_refresh(self, user_id: int, profession_id: str, refresh_id: str) -> bool:
+        with self.lock, self.db:
+            cursor = self.db.execute("""UPDATE market_refreshes SET status='cancelled', finished_at=?
+                WHERE id=? AND user_id=? AND profession_id=? AND status='running'""",
+                (utc_now(), refresh_id, user_id, profession_id))
+        return cursor.rowcount == 1
 
     def complete_refresh(self, refresh_id: str, user_id: int, profession_id: str,
                          vacancies: list[dict], found_count: int) -> None:
         timestamp = utc_now()
         with self.lock, self.db:
+            if self.refresh_status(refresh_id) != "running":
+                return
             for vacancy in vacancies:
                 self.db.execute("""INSERT INTO market_vacancies VALUES (?,?,?,?,?,?,?)
                     ON CONFLICT(user_id, profession_id, source, external_id) DO UPDATE SET
@@ -311,7 +338,8 @@ class InterviewTrainingStore:
 
     def fail_refresh(self, refresh_id: str, message: str) -> None:
         with self.lock, self.db:
-            self.db.execute("""UPDATE market_refreshes SET status='failed', finished_at=?, error=? WHERE id=?""",
+            self.db.execute("""UPDATE market_refreshes SET status='failed', finished_at=?, error=?
+                WHERE id=? AND status='running'""",
                             (utc_now(), message[:500], refresh_id))
 
     def market_settings(self) -> dict:

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from server.interview_training_store import InterviewTrainingStore, SEED_COMPANY_IDS
-from server.job_market import HeadHunterSource, VacancySourceError, market_summary
+from server.job_market import HeadHunterSource, VacancyRefreshCancelled, VacancySourceError, market_summary
 from server.interview_scenarios import _ai_questions, build_report, build_scenario, public_session
 from server.interview_training_store import utc_now
 from app.deck import Card
@@ -133,8 +133,12 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
             last = store.last_success(user_id, profession_id)
             since = last["started_at"][:10] if last else None
             vacancies, found_count = sources["hh"].fetch(
-                profession, limit=store.market_settings()["max_vacancies"], since=since)
+                profession, limit=store.market_settings()["max_vacancies"], since=since,
+                on_progress=lambda done, total: store.progress_refresh(refresh_id, done, total),
+                should_cancel=lambda: store.refresh_status(refresh_id) != "running")
             store.complete_refresh(refresh_id, user_id, profession_id, vacancies, found_count)
+            return None
+        except VacancyRefreshCancelled:
             return None
         except VacancySourceError as exc:
             store.fail_refresh(refresh_id, str(exc))
@@ -652,9 +656,13 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         last = store.last_refresh(ctx.user.id, profession_id)
         due = not last or datetime.fromisoformat(last["started_at"]) < datetime.now(timezone.utc) - timedelta(hours=settings["refresh_hours"])
         if settings["enabled"] and due and refresh_lock.acquire(blocking=False):
-            refresh_id = store.begin_refresh(ctx.user.id, profession_id, "hh")
-            threading.Thread(target=_auto_refresh, args=(ctx.user.id, profession_id, profession, refresh_id),
-                             daemon=True, name="hh-market-refresh").start()
+            try:
+                refresh_id = store.begin_refresh(ctx.user.id, profession_id, "hh", settings["max_vacancies"])
+                threading.Thread(target=_auto_refresh, args=(ctx.user.id, profession_id, profession, refresh_id),
+                                 daemon=True, name="hh-market-refresh").start()
+            except Exception:
+                refresh_lock.release()
+                raise
         vacancies = store.vacancies(ctx.user.id, profession_id)
         return {"profession": profession, "vacancies": vacancies,
                 "summary": market_summary(vacancies),
@@ -668,12 +676,20 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         if not refresh_lock.acquire(blocking=False):
             raise HTTPException(409, "Обновление рынка уже выполняется")
         try:
-            refresh_id = store.begin_refresh(ctx.user.id, profession_id, "hh")
-            error = _perform_refresh(ctx.user.id, profession_id, profession, refresh_id)
-            if error:
-                raise HTTPException(502, error)
-            return market(profession_id, ctx)
-        finally:
+            refresh_id = store.begin_refresh(ctx.user.id, profession_id, "hh",
+                                             store.market_settings()["max_vacancies"])
+            threading.Thread(target=_auto_refresh, args=(ctx.user.id, profession_id, profession, refresh_id),
+                             daemon=True, name="hh-market-refresh").start()
+        except Exception:
             refresh_lock.release()
+            raise
+        return market(profession_id, ctx)
+
+    @router.delete("/market/{profession_id}/refresh/{refresh_id}")
+    def cancel_market_refresh(profession_id: str, refresh_id: str,
+                              ctx: UserContext = Depends(current_ctx)) -> dict:
+        if not store.cancel_refresh(ctx.user.id, profession_id, refresh_id):
+            raise HTTPException(404, "Выполняемое обновление не найдено")
+        return {"ok": True}
 
     return router
