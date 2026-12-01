@@ -87,10 +87,12 @@ export default function TrainingRun({ session, onChange, onBack, config }) {
         <div className="mt-3 space-y-3">{session.report.questions.map((item, index) => <div key={index} className="rounded-xl bg-white/5 p-3">
           <div className="font-semibold">{index + 1}. {item.question}</div><p className="mt-2 text-zinc-300">Ваш ответ: {item.answer}</p>
           <p className="mt-2 text-zinc-400">Ожидаемые элементы: {item.reference}</p>
+          {item.source_url?.startsWith("https://") && <a href={item.source_url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-violet-300">Источник вопроса</a>}
           {item.run && <pre className="mt-2 overflow-x-auto rounded-lg bg-black/30 p-2 text-xs">Запуск: {item.run.status}{item.run.exit_code != null ? ` · код ${item.run.exit_code}` : ""}{"\n"}{item.run.output || "Вывод пуст"}</pre>}</div>)}</div></details>
     </section> : <section className="space-y-3 rounded-2xl border border-violet-500/20 bg-ink-900 p-5">
       <div className="text-xs uppercase text-violet-300">{session.current_question.kind} · {session.current_question.topic}</div>
       <RichText text={session.current_question.question} codeLanguage={session.current_question.language} />
+      {session.current_question.source_url?.startsWith("https://") && <a href={session.current_question.source_url} target="_blank" rel="noopener noreferrer" className="text-xs text-violet-300">Источник вопроса</a>}
       {session.current_question.needs_code ? <Suspense fallback={<Spinner className="h-6 w-6" />}>
         <CodeEditor key={session.current_question.index} value={answer} onChange={setAnswer}
           language={session.current_question.language || "python"} theme={config?.code_editor_theme || "dark"}

@@ -73,6 +73,11 @@ class InterviewTrainingStoreTest(unittest.TestCase):
             "profession_id": profession_id, "grade": "Junior", "desired_salary": 120000})
         self.assertEqual(goal.status_code, 201)
         goal_id = goal.json()["goal"]["id"]
+        own_question = client.post("/api/interview-training/questions", json={
+            "profession_id": profession_id, "question": "Как проверить качество данных в отчёте?",
+            "reference": "Проверить источник, полноту и согласованность данных."})
+        self.assertEqual(own_question.status_code, 201)
+        question_id = own_question.json()["question"]["id"]
         current.user.id = 2
         self.assertEqual(client.get(f"/api/interview-training/professions").status_code, 200)
         self.assertEqual(client.put(f"/api/interview-training/professions/{profession_id}",
@@ -82,8 +87,24 @@ class InterviewTrainingStoreTest(unittest.TestCase):
         self.assertEqual(client.delete(f"/api/interview-training/goals/{goal_id}").status_code, 404)
         self.assertEqual(client.post("/api/interview-training/goals", json={
             "profession_id": profession_id}).status_code, 404)
+        self.assertEqual(client.get("/api/interview-training/questions").json()["questions"], [])
+        self.assertEqual(client.delete(f"/api/interview-training/questions/{question_id}").status_code, 404)
+        self.assertEqual(client.post("/api/interview-training/companies", json={"name": "Example"}).status_code, 403)
+        self.assertEqual(client.post("/api/interview-training/questions", json={
+            "profession_id": "track:python", "question": "Как устроено тестирование кода?",
+            "reference": "Нужно проверить основную и граничную ветви.", "shared": True}).status_code, 403)
         self.assertEqual(client.get("/api/interview-training/settings").status_code, 403)
         current.user.is_admin = True
+        companies = client.get("/api/interview-training/companies").json()["companies"]
+        self.assertEqual(len(companies), 5)
+        self.assertTrue(all(not company["stages"] for company in companies))
+        self.assertEqual(client.delete(f"/api/interview-training/companies/{companies[0]['id']}").status_code, 409)
+        self.assertEqual(client.post("/api/interview-training/companies", json={"name": "Example"}).status_code, 201)
+        shared = client.post("/api/interview-training/questions", json={
+            "profession_id": "track:python", "question": "Как устроено тестирование кода?",
+            "reference": "Нужно проверить основную и граничную ветви.", "shared": True})
+        self.assertEqual(shared.status_code, 201)
+        self.assertEqual(len(client.get("/api/interview-training/questions?profession_id=track:python").json()["questions"]), 1)
         saved = client.put("/api/interview-training/settings", json={
             "enabled": False, "refresh_hours": 12, "max_vacancies": 15})
         self.assertEqual(saved.status_code, 200)
@@ -101,6 +122,8 @@ class InterviewTrainingStoreTest(unittest.TestCase):
             db.execute("DROP TABLE career_goals")
             db.execute("DROP TABLE training_sessions")
             db.execute("DROP TABLE training_code_runs")
+            db.execute("DROP TABLE interview_companies")
+            db.execute("DROP TABLE interview_questions")
             db.execute("PRAGMA user_version = 1")
             db.execute("INSERT INTO professions VALUES (?, ?, ?, ?, ?, ?, ?)",
                        ("custom:old", 3, None, "Старая профессия", '{"search_queries":["old"]}', "t", "t"))
@@ -108,7 +131,7 @@ class InterviewTrainingStoreTest(unittest.TestCase):
         self.addCleanup(migrated.db.close)
         self.assertEqual(migrated.get_profession(3, "custom:old")["title"], "Старая профессия")
         self.assertEqual(migrated.market_settings()["refresh_hours"], 24)
-        self.assertEqual(migrated.db.execute("PRAGMA user_version").fetchone()[0], 5)
+        self.assertEqual(migrated.db.execute("PRAGMA user_version").fetchone()[0], 6)
 
 
 if __name__ == "__main__":

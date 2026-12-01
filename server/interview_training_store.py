@@ -10,6 +10,9 @@ from pathlib import Path
 
 from server.syllabus import track_syllabus
 
+SEED_COMPANIES = ("Яндекс", "Ozon", "Т-Банк", "VK", "Avito")
+SEED_COMPANY_IDS = {f"company:{name.casefold()}" for name in SEED_COMPANIES}
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -108,11 +111,42 @@ class InterviewTrainingStore:
                 );
                 CREATE INDEX IF NOT EXISTS training_code_runs_owner
                     ON training_code_runs(user_id, session_id, question_index, created_at);
+                CREATE TABLE IF NOT EXISTS interview_companies (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL UNIQUE,
+                    profile TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS interview_questions (
+                    id TEXT PRIMARY KEY,
+                    owner_id INTEGER,
+                    profession_id TEXT NOT NULL,
+                    company_name TEXT NOT NULL,
+                    grade TEXT NOT NULL,
+                    section TEXT NOT NULL,
+                    language TEXT NOT NULL,
+                    question TEXT NOT NULL,
+                    reference TEXT NOT NULL,
+                    source_kind TEXT NOT NULL,
+                    source_url TEXT NOT NULL,
+                    license TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS interview_questions_lookup
+                    ON interview_questions(profession_id, owner_id, company_name, grade);
             """)
             self.db.execute("""INSERT OR IGNORE INTO interview_market_settings VALUES (1, 1, 24, 40)""")
             self.db.execute("""UPDATE market_refreshes SET status='failed', finished_at=?,
                 error='Обновление прервано перезапуском сервера' WHERE status='running'""", (utc_now(),))
-            self.db.execute("PRAGMA user_version = 5")
+            for name in SEED_COMPANIES:
+                self.db.execute("""INSERT OR IGNORE INTO interview_companies VALUES (?,?,?,?,?)""",
+                                (f"company:{name.casefold()}", name,
+                                 json.dumps({"stages": [], "technologies": [], "locations": [],
+                                             "source_url": "", "source_kind": "not_provided", "verified_at": None},
+                                            ensure_ascii=False), utc_now(), utc_now()))
+            self.db.execute("PRAGMA user_version = 6")
         self.sync_tracks(tracks_path)
 
     def sync_tracks(self, tracks_path: Path) -> None:
@@ -205,6 +239,8 @@ class InterviewTrainingStore:
                 self.db.execute("""DELETE FROM training_code_runs WHERE user_id=? AND session_id NOT IN
                     (SELECT id FROM training_sessions WHERE user_id=?)""", (user_id, user_id))
                 self.db.execute("DELETE FROM career_goals WHERE user_id=? AND profession_id=?", (user_id, profession_id))
+                self.db.execute("DELETE FROM interview_questions WHERE owner_id=? AND profession_id=?",
+                                (user_id, profession_id))
         return cursor.rowcount > 0
 
     def vacancies(self, user_id: int, profession_id: str) -> list[dict]:
@@ -390,3 +426,74 @@ class InterviewTrainingStore:
                 WHERE user_id=? AND id=?""", (result.get("status", "failed"), json.dumps(result, ensure_ascii=False),
                                                 utc_now(), user_id, run_id))
         return self.code_run(user_id, run_id) if cursor.rowcount else None
+
+    @staticmethod
+    def _company(row: sqlite3.Row) -> dict:
+        return {"id": row["id"], "name": row["name"], "created_at": row["created_at"],
+                "updated_at": row["updated_at"], "builtin": row["id"] in SEED_COMPANY_IDS,
+                **json.loads(row["profile"])}
+
+    def companies(self) -> list[dict]:
+        with self.lock:
+            rows = self.db.execute("SELECT * FROM interview_companies ORDER BY name COLLATE NOCASE").fetchall()
+        return [self._company(row) for row in rows]
+
+    def company(self, company_id: str) -> dict | None:
+        with self.lock:
+            row = self.db.execute("SELECT * FROM interview_companies WHERE id=?", (company_id,)).fetchone()
+        return self._company(row) if row else None
+
+    def add_company(self, name: str, profile: dict) -> dict:
+        company_id, timestamp = f"company:{secrets.token_hex(12)}", utc_now()
+        with self.lock, self.db:
+            self.db.execute("INSERT INTO interview_companies VALUES (?,?,?,?,?)",
+                            (company_id, name, json.dumps(profile, ensure_ascii=False), timestamp, timestamp))
+        return self.company(company_id)
+
+    def update_company(self, company_id: str, name: str, profile: dict) -> dict | None:
+        with self.lock, self.db:
+            cursor = self.db.execute("""UPDATE interview_companies SET name=?, profile=?, updated_at=?
+                WHERE id=?""", (name, json.dumps(profile, ensure_ascii=False), utc_now(), company_id))
+        return self.company(company_id) if cursor.rowcount else None
+
+    def delete_company(self, company_id: str) -> bool:
+        if company_id in SEED_COMPANY_IDS:
+            return False
+        with self.lock, self.db:
+            cursor = self.db.execute("DELETE FROM interview_companies WHERE id=?", (company_id,))
+        return cursor.rowcount == 1
+
+    @staticmethod
+    def _question(row: sqlite3.Row) -> dict:
+        return dict(row) | {"shared": row["owner_id"] is None}
+
+    def questions(self, user_id: int, profession_id: str | None = None) -> list[dict]:
+        query = "SELECT * FROM interview_questions WHERE (owner_id IS NULL OR owner_id=?)"
+        args: list = [user_id]
+        if profession_id:
+            query += " AND profession_id=?"
+            args.append(profession_id)
+        with self.lock:
+            rows = self.db.execute(query + " ORDER BY created_at DESC LIMIT 500", args).fetchall()
+        return [self._question(row) for row in rows]
+
+    def question(self, user_id: int, question_id: str) -> dict | None:
+        with self.lock:
+            row = self.db.execute("""SELECT * FROM interview_questions WHERE id=?
+                AND (owner_id IS NULL OR owner_id=?)""", (question_id, user_id)).fetchone()
+        return self._question(row) if row else None
+
+    def add_question(self, owner_id: int | None, data: dict) -> dict:
+        question_id, timestamp = secrets.token_hex(16), utc_now()
+        with self.lock, self.db:
+            self.db.execute("INSERT INTO interview_questions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (question_id, owner_id, data["profession_id"], data["company_name"], data["grade"],
+                             data["section"], data["language"], data["question"], data["reference"], data["source_kind"],
+                             data["source_url"], data["license"], timestamp, timestamp))
+        return self.question(owner_id or 0, question_id)
+
+    def delete_question(self, user_id: int, question_id: str, is_admin: bool) -> bool:
+        with self.lock, self.db:
+            cursor = self.db.execute("""DELETE FROM interview_questions WHERE id=?
+                AND (owner_id=? OR (owner_id IS NULL AND ?))""", (question_id, user_id, int(is_admin)))
+        return cursor.rowcount == 1

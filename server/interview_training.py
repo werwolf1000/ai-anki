@@ -4,14 +4,15 @@ from __future__ import annotations
 from typing import Callable, Literal
 import threading
 import os
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from server.interview_training_store import InterviewTrainingStore
+from server.interview_training_store import InterviewTrainingStore, SEED_COMPANY_IDS
 from server.job_market import HeadHunterSource, VacancySourceError, market_summary
-from server.interview_scenarios import build_report, build_scenario, public_session
+from server.interview_scenarios import _ai_questions, build_report, build_scenario, public_session
 from server.interview_training_store import utc_now
 from app.deck import Card
 from server.practice import WorkerClient
@@ -67,6 +68,35 @@ class TrainingAnswerInput(BaseModel):
 
 class CodeRunInput(BaseModel):
     code: str = Field(min_length=1, max_length=12000)
+
+
+class CompanyInput(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    stages: list[str] = Field(default_factory=list, max_length=20)
+    technologies: list[str] = Field(default_factory=list, max_length=50)
+    locations: list[str] = Field(default_factory=list, max_length=30)
+    notes: str = Field(default="", max_length=5000)
+    source_url: str = Field(default="", max_length=500)
+    source_kind: Literal["not_provided", "employer", "public", "manual"] = "not_provided"
+
+
+class QuestionInput(BaseModel):
+    profession_id: str = Field(min_length=1, max_length=100)
+    company_name: str = Field(default="", max_length=160)
+    grade: str = Field(default="", max_length=20)
+    section: Literal["hr", "technical", "practice", "algorithm", "debug", "review", "design"] = "technical"
+    language: str = Field(default="", max_length=30)
+    question: str = Field(min_length=10, max_length=5000)
+    reference: str = Field(min_length=10, max_length=10000)
+    source_kind: Literal["manual", "ai", "public"] = "manual"
+    source_url: str = Field(default="", max_length=500)
+    license: str = Field(default="", max_length=160)
+    shared: bool = False
+
+
+class GenerateQuestionsInput(BaseModel):
+    profession_id: str = Field(min_length=1, max_length=100)
+    grade: Literal["Intern", "Junior", "Junior+", "Middle", "Middle+", "Senior", "Lead"] = "Junior"
 
 
 def build_router(services: AppServices, current_ctx: Callable[..., UserContext]) -> APIRouter:
@@ -147,6 +177,88 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
     def goals(ctx: UserContext = Depends(current_ctx)) -> dict:
         return {"goals": store.goals(ctx.user.id)}
 
+    @router.get("/companies")
+    def companies(ctx: UserContext = Depends(current_ctx)) -> dict:
+        return {"companies": store.companies()}
+
+    @router.post("/companies", status_code=201)
+    def create_company(body: CompanyInput, ctx: UserContext = Depends(current_ctx)) -> dict:
+        if not getattr(ctx.user, "is_admin", False):
+            raise HTTPException(403, "Только для администратора")
+        if body.source_kind in ("employer", "public") and not body.source_url.startswith("https://"):
+            raise HTTPException(422, "Для внешнего источника укажите HTTPS-ссылку")
+        profile = body.model_dump(exclude={"name"}) | {"verified_at": None}
+        try:
+            return {"company": store.add_company(body.name.strip(), profile)}
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(409, "Компания с таким названием уже есть") from exc
+
+    @router.put("/companies/{company_id}")
+    def edit_company(company_id: str, body: CompanyInput,
+                     ctx: UserContext = Depends(current_ctx)) -> dict:
+        if not getattr(ctx.user, "is_admin", False):
+            raise HTTPException(403, "Только для администратора")
+        old = store.company(company_id)
+        if old is None:
+            raise HTTPException(404, "Компания не найдена")
+        if body.source_kind in ("employer", "public") and not body.source_url.startswith("https://"):
+            raise HTTPException(422, "Для внешнего источника укажите HTTPS-ссылку")
+        profile = body.model_dump(exclude={"name"}) | {"verified_at": None}
+        try:
+            return {"company": store.update_company(company_id, body.name.strip(), profile)}
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(409, "Компания с таким названием уже есть") from exc
+
+    @router.delete("/companies/{company_id}")
+    def remove_company(company_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
+        if not getattr(ctx.user, "is_admin", False):
+            raise HTTPException(403, "Только для администратора")
+        if company_id in SEED_COMPANY_IDS:
+            raise HTTPException(409, "Начальную компанию можно редактировать, но нельзя удалить")
+        if not store.delete_company(company_id):
+            raise HTTPException(404, "Компания не найдена")
+        return {"ok": True}
+
+    @router.get("/questions")
+    def questions(profession_id: str | None = None, ctx: UserContext = Depends(current_ctx)) -> dict:
+        return {"questions": store.questions(ctx.user.id, profession_id)}
+
+    @router.post("/questions", status_code=201)
+    def create_question(body: QuestionInput, ctx: UserContext = Depends(current_ctx)) -> dict:
+        if store.get_profession(ctx.user.id, body.profession_id) is None:
+            raise HTTPException(404, "Профессия не найдена")
+        if body.shared and not getattr(ctx.user, "is_admin", False):
+            raise HTTPException(403, "Публиковать общие вопросы может администратор")
+        if body.source_kind == "ai":
+            raise HTTPException(422, "Вопрос ИИ создаётся через генерацию")
+        if body.source_kind == "public" and (not body.source_url.startswith("https://") or not body.license.strip()):
+            raise HTTPException(422, "Для публичного источника укажите HTTPS-ссылку и лицензию")
+        owner_id = None if body.shared else ctx.user.id
+        data = body.model_dump(exclude={"shared"})
+        return {"question": store.add_question(owner_id, data)}
+
+    @router.post("/questions/generate", status_code=201)
+    def generate_questions(body: GenerateQuestionsInput, ctx: UserContext = Depends(current_ctx)) -> dict:
+        profession = store.get_profession(ctx.user.id, body.profession_id)
+        if profession is None:
+            raise HTTPException(404, "Профессия не найдена")
+        try:
+            cards = _ai_questions(services, ctx, profession, {"grade": body.grade, "position": ""},
+                                  store.vacancies(ctx.user.id, body.profession_id))
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(502, "Модель не смогла подготовить вопросы. Проверьте её настройки.") from exc
+        created = [store.add_question(ctx.user.id, {"profession_id": body.profession_id,
+                   "company_name": "", "grade": body.grade, "section": "technical", "language": "",
+                   "question": card.question, "reference": card.reference,
+                   "source_kind": "ai", "source_url": "", "license": ""}) for card in cards]
+        return {"questions": created}
+
+    @router.delete("/questions/{question_id}")
+    def remove_question(question_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
+        if not store.delete_question(ctx.user.id, question_id, getattr(ctx.user, "is_admin", False)):
+            raise HTTPException(404, "Вопрос не найден")
+        return {"ok": True}
+
     @router.post("/goals", status_code=201)
     def create_goal(body: CareerGoalInput, ctx: UserContext = Depends(current_ctx)) -> dict:
         try:
@@ -187,6 +299,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         try:
             document = build_scenario(services, ctx, profession, goal,
                                       store.vacancies(ctx.user.id, profession["id"]),
+                                      question_bank=store.questions(ctx.user.id, profession["id"]),
                                       include_practice=body.include_practice)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc

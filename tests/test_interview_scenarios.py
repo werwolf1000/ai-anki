@@ -8,7 +8,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from server.interview_scenarios import salary_signal, relevant_vacancies
+from server.interview_scenarios import build_scenario, salary_signal, relevant_vacancies
 from server.interview_training import build_router
 from server.interview_training_store import InterviewTrainingStore
 
@@ -17,6 +17,17 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class InterviewScenarioTest(unittest.TestCase):
+    def test_curated_question_bank_can_drive_custom_profession(self):
+        bank = [{"grade": "Junior", "company_name": "", "section": "technical", "language": "",
+                 "question": f"Вопрос {index} о профессии", "reference": "Проверяемый ожидаемый ответ",
+                 "source_kind": "manual", "source_url": ""} for index in range(3)]
+        scenario = build_scenario(SimpleNamespace(root=ROOT), None,
+                                  {"id": "custom:test", "title": "Аналитик", "track_id": None},
+                                  {"grade": "Junior", "region": "", "currency": "RUR",
+                                   "desired_salary": None, "target_company": ""}, [], question_bank=bank)
+        self.assertEqual(len(scenario["questions"]), 5)
+        self.assertEqual(sum(q.get("source_kind") == "manual" for q in scenario["questions"]), 3)
+
     def test_salary_signal_requires_comparable_sample(self):
         goal = {"grade": "Junior", "currency": "RUR", "salary_gross": True, "desired_salary": 200000,
                 "region": "Москва", "target_company": "", "vacancy_id": ""}

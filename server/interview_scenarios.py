@@ -107,39 +107,67 @@ def _ai_questions(services, ctx, profession: dict, goal: dict, vacancies: list[d
 
 
 def build_scenario(services, ctx, profession: dict, goal: dict,
-                   vacancies: list[dict], *, include_practice: bool = False) -> dict:
+                   vacancies: list[dict], *, question_bank: list[dict] | None = None,
+                   include_practice: bool = False) -> dict:
     relevant = relevant_vacancies(goal, vacancies)
     signal = salary_signal(goal, relevant)
+    bank = [q for q in (question_bank or []) if (not q["grade"] or q["grade"] == goal["grade"])
+            and (not q["company_name"] or q["company_name"].casefold() == (goal.get("target_company") or "").casefold())]
+    bank_hr = [q for q in bank if q["section"] == "hr"]
+    bank_technical = [q for q in bank if q["section"] in ("technical", "algorithm", "debug", "review", "design")]
+    bank_practice = [q for q in bank if q["section"] == "practice"]
     theory, practical = _track_cards(services, profession)
-    if not theory:
+    if not theory and len(bank_technical) < 3:
         theory = _ai_questions(services, ctx, profession, goal, relevant)
     rng = random.SystemRandom()
-    hr = rng.sample(HR_QUESTIONS, 2)
+    rng.shuffle(bank_hr)
+    rng.shuffle(bank_technical)
+    selected_bank = bank_technical[:2] if theory else bank_technical[:5]
+    count = 5 if goal["grade"] in ("Senior", "Lead") else 3
+    selected_bank = selected_bank[:count]
+    hr = rng.sample(HR_QUESTIONS, 2 - min(1, len(bank_hr)))
     topics = {}
     for card in theory:
         topics.setdefault(card.topic or "Разное", []).append(card)
     topic_names = list(topics)
     rng.shuffle(topic_names)
     selected = []
-    while len(selected) < (5 if goal["grade"] in ("Senior", "Lead") else 3) and any(topics.values()):
+    while len(selected) < count - len(selected_bank) and any(topics.values()):
         for topic in topic_names:
-            if topics[topic] and len(selected) < (5 if goal["grade"] in ("Senior", "Lead") else 3):
+            if topics[topic] and len(selected) < count - len(selected_bank):
                 selected.append(rng.choice(topics[topic]))
                 topics[topic].remove(selected[-1])
     questions = [{"kind": "hr", "topic": "HR", "card": asdict(Card(question=q, reference=ref, topic="HR"))}
                  for q, ref in hr]
+    if bank_hr:
+        item = bank_hr[0]
+        questions.insert(0, {"kind": "hr", "topic": "HR", "card": asdict(Card(
+            question=item["question"], reference=item["reference"], topic="HR")),
+            "source_kind": item["source_kind"], "source_url": item["source_url"]})
+    for item in selected_bank:
+        questions.append({"kind": item["section"], "topic": item["section"],
+                          "card": asdict(Card(question=item["question"], reference=item["reference"],
+                                          topic=item["section"], language=item["language"])),
+                          "source_kind": item["source_kind"], "source_url": item["source_url"]})
     questions.extend({"kind": "technical", "topic": card.topic or "Технические знания", "card": asdict(card)}
                      for card in selected)
-    if practical and (include_practice or signal["above_market"]):
+    if bank_practice and (include_practice or signal["above_market"]):
+        item = rng.choice(bank_practice)
+        questions.append({"kind": "practice", "topic": "Live Coding", "card": asdict(Card(
+            question=item["question"], reference=item["reference"], topic="Live Coding",
+            language=item["language"], card_type="live_code")),
+            "source_kind": item["source_kind"], "source_url": item["source_url"]})
+    elif practical and (include_practice or signal["above_market"]):
         card = rng.choice(practical)
         questions.append({"kind": "practice", "topic": card.topic or "Live Coding", "card": asdict(card)})
-    if not questions or len(selected) < 1:
+    if not questions or len(selected) + len(selected_bank) < 1:
         raise ValueError("Для этой профессии пока нет проверяемых технических вопросов.")
     for question in questions:
         question.update({"answer": None, "score": None, "feedback": None})
     return {"version": 1, "profession_id": profession["id"], "profession_title": profession["title"],
             "goal": goal, "market_sample_size": len(relevant), "salary_signal": signal,
-            "source_urls": [v["url"] for v in relevant if v.get("url")][:10],
+            "source_urls": list(dict.fromkeys([v["url"] for v in relevant if v.get("url")]
+                                               + [q["source_url"] for q in questions if q.get("source_url")]))[:10],
             "questions": questions, "index": 0, "status": "active", "report": None}
 
 
@@ -161,7 +189,8 @@ def build_report(document: dict) -> dict:
             "questions": [{"kind": q["kind"], "topic": q["topic"], "question": q["card"]["question"],
                            "reference": q["card"]["reference"], "answer": q["answer"],
                            "score": q["score"], "feedback": q["feedback"],
-                           "run": q.get("run")} for q in questions],
+                           "run": q.get("run"), "source_kind": q.get("source_kind", "anki_deck"),
+                           "source_url": q.get("source_url", "")} for q in questions],
             "salary_signal": document["salary_signal"], "market_sample_size": document["market_sample_size"],
             "note": "Это учебная оценка ответов, не решение работодателя и не сертификационный экзамен."}
 
@@ -175,7 +204,9 @@ def public_session(session: dict) -> dict:
         card = Card(**question["card"])
         current = {"kind": question["kind"], "topic": question["topic"],
                    "question": card.display_text(), "language": card.language,
-                   "needs_code": card.needs_code_editor, "index": index + 1}
+                   "needs_code": card.needs_code_editor, "index": index + 1,
+                   "source_kind": question.get("source_kind", "anki_deck"),
+                   "source_url": question.get("source_url", "")}
     goal = session["goal"]
     return {"id": session["id"], "goal_id": session["goal_id"], "revision": session["revision"],
             "started_at": session["started_at"], "updated_at": session["updated_at"],
