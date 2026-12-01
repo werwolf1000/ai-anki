@@ -8,6 +8,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.deck import Card
 from server.interview_scenarios import build_report, build_scenario, public_session, salary_signal, relevant_vacancies
 from server.interview_plans import attach_srs_progress, build_plan
 from server.syllabus import get_syllabus
@@ -59,6 +60,8 @@ class InterviewScenarioTest(unittest.TestCase):
                             for t in plan["tasks"]))
         self.assertTrue(any(t["kind"] == "cards" and t["deck_id"] == "qa-id" for t in plan["tasks"]))
         self.assertTrue(any(t["kind"] == "practice" and t["deck_id"] == "live-id" for t in plan["tasks"]))
+        self.assertTrue(any(t["kind"] == "mini_interview" and t["lesson"] == lesson
+                            and t["deck_id"] == "qa-id" for t in plan["tasks"]))
         lesson_task = next(t for t in plan["tasks"] if t["kind"] == "lesson")
         self.assertEqual(lesson_task["materials"][0]["title"], "Python docs")
         self.assertEqual(lesson_task["videos"][0]["id"], "v1")
@@ -67,6 +70,8 @@ class InterviewScenarioTest(unittest.TestCase):
         cards = next(t for t in plan["tasks"] if t["kind"] == "cards")
         self.assertEqual(cards["srs_state"], {"total": 12, "due": 4, "new": 2, "weak": 1})
         self.assertEqual(calls.count("qa-id"), 1)
+        mini = next(t for t in plan["tasks"] if t["kind"] == "mini_interview")
+        self.assertEqual(mini["srs_state"]["total"], 12)
         progress["due"] = 3
         attach_srs_progress(services, object(), plan)
         self.assertEqual(cards["srs_state"]["due"], 3)
@@ -112,6 +117,14 @@ class InterviewScenarioTest(unittest.TestCase):
         self.assertEqual(retake["focus_topics"], [focus])
         self.assertTrue(all(item["topic"] == focus for item in retake["questions"]))
         self.assertIn(focus, retake["scenario_plan"]["basis"])
+        mini = build_scenario(SimpleNamespace(root=ROOT), None, profession, goal, [],
+                              format="weak_topics", focus_topics=[focus], strict_focus=True,
+                              sections=["technical"])
+        self.assertTrue(all(item["kind"] == "technical" and item["topic"] == focus
+                            for item in mini["questions"]))
+        with self.assertRaisesRegex(ValueError, "нет вопросов"):
+            build_scenario(SimpleNamespace(root=ROOT), None, profession, goal, [],
+                           format="weak_topics", focus_topics=["Отсутствующая тема"], strict_focus=True)
 
     def test_company_stages_are_shown_only_when_profile_contains_source_data(self):
         profession = {"id": "track:python", "title": "Python-разработчик", "track_id": "python"}
@@ -267,6 +280,16 @@ class InterviewScenarioTest(unittest.TestCase):
                         "goal_id": goal["id"], "format": "weak_topics"})
                     self.assertEqual(weak.status_code, 201)
                     self.assertEqual(weak.json()["session"]["format"], "weak_topics")
+                    with patch("server.interview_scenarios._track_cards", return_value=(
+                        [Card(question="Что проверяет вопрос?", reference="Выбранную тему.", topic="Тема плана")], [])):
+                        mini = resumed.post("/api/interview-training/sessions", json={
+                            "goal_id": goal["id"], "format": "weak_topics", "focus_topic": "Тема плана",
+                            "sections": ["technical"]})
+                    self.assertEqual(mini.status_code, 201)
+                    self.assertEqual(mini.json()["session"]["focus_topics"], ["Тема плана"])
+                    self.assertEqual(mini.json()["session"]["current_question"]["topic"], "Тема плана")
+                    self.assertEqual(resumed.post("/api/interview-training/sessions", json={
+                        "goal_id": goal["id"], "focus_topic": "Тема плана"}).status_code, 422)
                     self.assertEqual(resumed.post(f"/api/interview-training/sessions/{session_id}/answers",
                                                   json={"answer": "Ещё ответ"}).status_code, 409)
                     created_plan = resumed.post("/api/interview-training/plans", json={

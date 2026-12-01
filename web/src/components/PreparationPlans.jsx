@@ -30,8 +30,16 @@ export default function PreparationPlans({ initialPlan, navigate, onRetake }) {
     catch (e) { setError(e.message); }
   }
 
+  async function open(plan) {
+    setBusy(true); setError("");
+    try { setCurrent((await api(`/api/interview-training/plans/${plan.id}`)).plan); }
+    catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
+
   function openResource(task) {
-    if (task.kind === "interview") return onRetake(current.goal_id);
+    if (task.kind === "interview") return onRetake(current.goal_id, "", true);
+    if (task.kind === "mini_interview") return onRetake(current.goal_id, task.lesson);
     if (task.kind === "lesson" && task.book_id && task.lesson) return navigate({ view: "textbook", book: task.book_id, lesson: task.lesson });
     if (task.deck_id) return navigate({ view: "decks", deck: task.deck_id, topic: task.lesson || "" });
   }
@@ -54,10 +62,12 @@ export default function PreparationPlans({ initialPlan, navigate, onRetake }) {
           <div className="min-w-0 flex-1"><p className="text-sm font-medium">{task.title}</p><p className="text-xs text-zinc-500">{task.minutes} минут · {task.topic}{task.videos?.length ? ` · видео: ${task.videos.length}` : ""}</p>
             {task.srs_state && <p className="mt-1 text-xs text-violet-300">Карточек: {task.srs_state.total} · к занятию: {task.srs_state.due} · новых: {task.srs_state.new} · слабых: {task.srs_state.weak}</p>}
             {task.materials?.length > 0 && <div className="mt-2 flex flex-wrap gap-2">{task.materials.map((material, index) => <a key={`${material.url}-${index}`} href={material.url} target="_blank" rel="noopener noreferrer" className="text-xs text-violet-300 hover:text-white">{material.title}</a>)}</div>}</div>
-          {(task.book_id || task.deck_id || task.kind === "interview") && <button className="btn-ghost flex items-center gap-2" onClick={() => openResource(task)}>
-            {task.kind === "lesson" ? <BookOpenText className="h-4 w-4" /> : task.kind === "interview" ? <Play className="h-4 w-4" /> : <Layers className="h-4 w-4" />}
-            {task.kind === "interview" ? "Повторить собеседование" : "Открыть"}</button>}</div>)}</section>)}
-    </div> : !plans ? <Spinner className="h-6 w-6" /> : plans.length ? <div className="grid gap-3 md:grid-cols-2">{plans.map((plan) => <button key={plan.id} onClick={() => setCurrent(plan)} className="rounded-xl border border-white/10 bg-ink-900 p-5 text-left hover:border-violet-400/40">
+          {(task.book_id || task.deck_id || task.kind === "interview") && <button className="btn-ghost flex items-center gap-2" onClick={() => openResource(task)}
+            disabled={task.kind === "mini_interview" && !task.srs_state?.total}
+            title={task.kind === "mini_interview" && !task.srs_state?.total ? "В колоде пока нет вопросов по этой теме" : undefined}>
+            {task.kind === "lesson" ? <BookOpenText className="h-4 w-4" /> : ["interview", "mini_interview"].includes(task.kind) ? <Play className="h-4 w-4" /> : <Layers className="h-4 w-4" />}
+            {task.kind === "interview" ? "Повторить собеседование" : task.kind === "mini_interview" ? task.srs_state?.total ? "Начать мини-собеседование" : "Нет вопросов по теме" : "Открыть"}</button>}</div>)}</section>)}
+    </div> : !plans ? <Spinner className="h-6 w-6" /> : plans.length ? <div className="grid gap-3 md:grid-cols-2">{plans.map((plan) => <button key={plan.id} onClick={() => open(plan)} disabled={busy} className="rounded-xl border border-white/10 bg-ink-900 p-5 text-left hover:border-violet-400/40">
       <h3 className="font-semibold">{plan.profession_title}</h3><p className="mt-2 text-sm text-zinc-400">{plan.days} дней · {plan.completed_count}/{plan.tasks.length} заданий</p></button>)}</div>
       : <p className="rounded-xl border border-white/10 bg-ink-900 p-5 text-sm text-zinc-400">Планов пока нет. Завершите тренировку и создайте план из её отчёта.</p>}
   </section>;

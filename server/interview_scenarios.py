@@ -115,7 +115,8 @@ def build_scenario(services, ctx, profession: dict, goal: dict,
                    vacancies: list[dict], *, question_bank: list[dict] | None = None,
                    include_practice: bool = False, format: str = "full",
                    sections: list[str] | None = None, feedback_mode: str = "training",
-                   focus_topics: list[str] | None = None, question_client_factory=None,
+                   focus_topics: list[str] | None = None, strict_focus: bool = False,
+                   question_client_factory=None,
                    company_profile: dict | None = None) -> dict:
     relevant = relevant_vacancies(goal, vacancies)
     signal = salary_signal(goal, relevant)
@@ -132,6 +133,8 @@ def build_scenario(services, ctx, profession: dict, goal: dict,
         if matching:
             theory = matching
             focused_theory = True
+    if strict_focus and not focused_theory:
+        raise ValueError("В колоде нет вопросов по выбранной теме")
     if not theory and len(bank_technical) < 3:
         theory = _ai_questions(services, ctx, profession, goal, relevant, question_client_factory)
     rng = random.SystemRandom()
@@ -281,7 +284,8 @@ def public_session(session: dict) -> dict:
     return {"id": session["id"], "goal_id": session["goal_id"], "revision": session["revision"],
             "started_at": session["started_at"], "updated_at": session["updated_at"],
             "status": session["status"], "profession_title": session["profession_title"],
-            "format": session.get("format", "full"), "feedback_mode": session.get("feedback_mode", "training"),
+            "format": session.get("format", "full"), "focus_topics": session.get("focus_topics", []),
+            "feedback_mode": session.get("feedback_mode", "training"),
             "scenario_plan": session.get("scenario_plan"),
             "goal": {key: goal.get(key) for key in SESSION_GOAL_FIELDS},
             "market_sample_size": session["market_sample_size"], "salary_signal": session["salary_signal"],

@@ -92,6 +92,9 @@ def build_plan(services, session: dict, profession: dict, *, days: int,
         if deck_ids.get("live") and gap["score"] < 60:
             add_task("practice", f"Выполнить задачу с кодом: {topic}", topic, 30, min(days, first_day + 2),
                      lesson=lesson, deck_id=deck_ids["live"])
+        if lesson and deck_ids.get("qa"):
+            add_task("mini_interview", f"Мини-собеседование: {topic}", topic, 30,
+                     min(days, first_day + 4), lesson=lesson, deck_id=deck_ids["qa"])
         add_task("repeat", f"Повторить тему «{topic}»", topic, 15, min(days, first_day + 7),
                  lesson=lesson, deck_id=deck_ids.get("qa"))
     add_task("interview", "Пройти повторное собеседование", "Итог", 45, days)

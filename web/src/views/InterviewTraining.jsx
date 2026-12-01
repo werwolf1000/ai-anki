@@ -80,13 +80,15 @@ export default function InterviewTraining({ navigate, user, config }) {
     if (tab === "history") api("/api/interview-training/sessions").then((result) => setSessions(result.sessions)).catch((e) => setError(e.message));
   }, [tab]);
 
-  async function startTraining(goalId) {
+  async function startTraining(goalId, focusTopic = "", fromPlan = false) {
     setStarting(true);
     setError("");
     try {
       const result = await api("/api/interview-training/sessions", { method: "POST", body: {
-        goal_id: goalId, include_practice: includePractice, format: trainingFormat,
-        feedback_mode: feedbackMode, sections: selectedSections,
+        goal_id: goalId, include_practice: focusTopic || fromPlan ? false : includePractice,
+        format: focusTopic ? "weak_topics" : fromPlan ? "full" : trainingFormat,
+        focus_topic: focusTopic, feedback_mode: feedbackMode,
+        sections: focusTopic ? ["technical"] : fromPlan ? [] : selectedSections,
       } });
       setRun(result.session);
       setTab("run");

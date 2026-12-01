@@ -76,6 +76,7 @@ class SessionStartInput(BaseModel):
     goal_id: str = Field(min_length=1, max_length=100)
     include_practice: bool = False
     format: Literal["full", "express", "weak_topics"] = "full"
+    focus_topic: str = Field(default="", max_length=200)
     feedback_mode: Literal["training", "realistic"] = "training"
     sections: list[Literal["hr", "technical", "practice", "algorithm", "debug", "review", "design"]] = Field(
         default_factory=list, max_length=7)
@@ -577,6 +578,8 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
 
     @router.post("/sessions", status_code=201)
     def start_session(body: SessionStartInput, ctx: UserContext = Depends(current_ctx)) -> dict:
+        if body.focus_topic.strip() and body.format != "weak_topics":
+            raise HTTPException(422, "Тему можно указать только для повторного собеседования")
         goal = store.goal(ctx.user.id, body.goal_id)
         if goal is None:
             raise HTTPException(404, "Карьерная цель не найдена")
@@ -594,6 +597,8 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
             report = completed.get("report") or {}
             focus_topics = (report.get("gaps") or [item["name"] for item in
                             sorted(report.get("competencies") or [], key=lambda item: item["score"])[:2]])[:8]
+            if body.focus_topic.strip():
+                focus_topics = [body.focus_topic.strip()]
             if not focus_topics:
                 raise HTTPException(422, "В предыдущем отчёте нет тем для повторения")
         try:
@@ -604,6 +609,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
                                       format=body.format,
                                       sections=body.sections or (["hr"] if focus_topics == ["HR"] else []),
                                       feedback_mode=body.feedback_mode, focus_topics=focus_topics,
+                                      strict_focus=bool(body.focus_topic.strip()),
                                       question_client_factory=lambda: role_client(ctx, "scenario_provider"),
                                       company_profile=company_profile)
         except ValueError as exc:
