@@ -78,6 +78,22 @@ class JobMarketTest(unittest.TestCase):
         self.assertEqual((main["minimum"], main["maximum"]), (100, 300))
         self.assertEqual(summary["skills"][0]["count"], 6)
 
+    def test_grade_and_experience_summaries_keep_sample_sizes(self):
+        summary = market_summary([
+            {"grade": "Junior", "experience": "Нет опыта", "region": "Москва", "currency": "RUR",
+             "gross": True, "salary_from": 100000, "salary_to": 120000, "skills": ["Python"]},
+            {"grade": "Middle", "experience": "От 3 до 6 лет", "region": "Москва", "currency": "RUR",
+             "gross": True, "salary_from": 200000, "salary_to": 240000, "skills": ["Python", "SQL"]},
+            {"grade": "Junior", "experience": "Нет опыта", "region": "Казань", "currency": "RUR",
+             "gross": True, "salary_from": None, "salary_to": None, "skills": ["SQL"]},
+        ])
+        self.assertEqual(summary["experience"]["Нет опыта"], 2)
+        self.assertEqual(summary["regions"]["Москва"], 2)
+        self.assertEqual(summary["skills"][0]["percent"], 66.7)
+        self.assertEqual(len(summary["grade_salary_groups"]), 2)
+        self.assertEqual(summary["grade_salary_groups"][0]["sample_size"], 1)
+        self.assertEqual(sum(item["sample_size"] for item in summary["grade_skills"]), 3)
+
     def test_upsert_keeps_first_seen_and_user_scope(self):
         with TemporaryDirectory() as temp:
             path = Path(temp)

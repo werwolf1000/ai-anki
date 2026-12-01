@@ -252,12 +252,24 @@ export default function InterviewTraining({ navigate, user, config }) {
               <td className="p-2">{group.region || "Регион не указан"} · {group.currency} · {group.gross ? "до налога" : "после налога"}</td>
               <td className="p-2">{group.sample_size}</td><td className="p-2">{group.median.toLocaleString("ru-RU")}</td>
               <td className="p-2">{group.p25.toLocaleString("ru-RU")}–{group.p75.toLocaleString("ru-RU")}</td><td className="p-2">{group.confidence}</td></tr>)}</tbody></table></div>
-            : <p className="text-sm text-zinc-500">Сопоставимых зарплатных вилок пока нет.</p>}</section>
+            : <p className="text-sm text-zinc-500">Сопоставимых зарплатных вилок пока нет.</p>}
+          {market.summary.grade_salary_groups?.length > 0 && <details><summary className="cursor-pointer text-sm text-violet-300">Зарплаты по грейдам</summary>
+            <div className="mt-3 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-zinc-400"><tr><th className="p-2">Грейд и группа</th><th className="p-2">Вакансий</th><th className="p-2">Медиана</th><th className="p-2">25–75%</th></tr></thead>
+              <tbody>{market.summary.grade_salary_groups.map((group) => <tr key={`${group.grade}-${group.region}-${group.currency}-${group.gross}`} className="border-t border-white/5">
+                <td className="p-2">{group.grade} · {group.region || "регион не указан"} · {group.currency} · {group.gross ? "до налога" : "после налога"}</td>
+                <td className="p-2">{group.sample_size}</td><td className="p-2">{group.median.toLocaleString("ru-RU")}</td>
+                <td className="p-2">{group.p25.toLocaleString("ru-RU")}–{group.p75.toLocaleString("ru-RU")}</td></tr>)}</tbody></table></div></details>}</section>
         <div className="grid gap-3 md:grid-cols-2"><section className="rounded-2xl border border-white/10 bg-ink-900 p-5"><h2 className="font-semibold">Навыки</h2>
           <p className="mt-1 text-xs text-zinc-500">Частота по явно указанным ключевым навыкам, из {market.summary.vacancy_count} вакансий.</p>
-          <div className="mt-3 space-y-2">{market.summary.skills.length ? market.summary.skills.map((skill) => <div key={skill.name} className="flex justify-between text-sm"><span>{skill.name}</span><span className="text-zinc-400">{skill.count}</span></div>) : <p className="text-sm text-zinc-500">Навыки не указаны.</p>}</div></section>
+          <div className="mt-3 space-y-2">{market.summary.skills.length ? market.summary.skills.map((skill) => <div key={skill.name} className="flex justify-between text-sm"><span>{skill.name}</span><span className="text-zinc-400">{skill.count} · {skill.percent}%</span></div>) : <p className="text-sm text-zinc-500">Навыки не указаны.</p>}</div></section>
           <section className="rounded-2xl border border-white/10 bg-ink-900 p-5"><h2 className="font-semibold">Работодатели</h2>
             <div className="mt-3 space-y-2">{market.summary.companies.length ? market.summary.companies.map((company) => <div key={company.name} className="flex justify-between text-sm"><span>{company.name}</span><span className="text-zinc-400">{company.count}</span></div>) : <p className="text-sm text-zinc-500">Пока нет вакансий.</p>}</div></section></div>
+        <div className="grid gap-3 md:grid-cols-3">{[["Грейды", market.summary.grades], ["Регионы", market.summary.regions], ["Опыт", market.summary.experience]].map(([title, values]) => <section key={title} className="rounded-2xl border border-white/10 bg-ink-900 p-5"><h2 className="font-semibold">{title}</h2>
+          <div className="mt-3 space-y-1">{Object.entries(values || {}).map(([name, count]) => <div key={name} className="flex justify-between gap-2 text-sm"><span>{name}</span><span className="text-zinc-400">{count}</span></div>)}</div></section>)}</div>
+        {market.summary.grade_skills?.length > 0 && <section className="rounded-2xl border border-white/10 bg-ink-900 p-5"><h2 className="font-semibold">Навыки по грейдам</h2>
+          <p className="mt-1 text-xs text-zinc-500">Грейд определён по названию и опыту. Частота основана только на явно указанных ключевых навыках.</p>
+          <div className="mt-3 grid gap-3 md:grid-cols-2">{market.summary.grade_skills.map((item) => <div key={item.grade} className="rounded-xl bg-white/5 p-3 text-sm"><b>{item.grade}</b> · {item.sample_size} вакансий
+            <p className="mt-2 text-zinc-400">{item.skills.length ? item.skills.map((skill) => `${skill.name}: ${skill.count}`).join(" · ") : "Навыки не указаны"}</p></div>)}</div></section>}
         <section className="space-y-3"><h2 className="text-lg font-semibold">Вакансии</h2>{market.vacancies.length ? market.vacancies.map((vacancy) => <article key={`${vacancy.source}:${vacancy.external_id}`} className="rounded-xl border border-white/10 bg-ink-900 p-4">
           <div className="flex items-start justify-between gap-3"><div><h3 className="font-semibold">{vacancy.title}</h3><p className="mt-1 text-sm text-zinc-400">{vacancy.employer} · {vacancy.region} · {vacancy.experience || "опыт не указан"}</p></div>
             {vacancy.url && <a href={vacancy.url} target="_blank" rel="noopener noreferrer" className="text-violet-300" aria-label={`Открыть вакансию ${vacancy.title}`}><ExternalLink className="h-4 w-4" /></a>}</div>
