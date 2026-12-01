@@ -115,6 +115,7 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
     {session.status === "completed" ? <section className="space-y-4 rounded-2xl border border-white/10 bg-ink-900 p-5">
       <h3 className="text-xl font-semibold">Отчёт · {session.report.score}/100</h3>
       <p className="text-sm text-zinc-400">{session.report.note}</p>
+      {session.report.score_weights && <p className="text-xs text-zinc-500">Веса ответов: HR ×{session.report.score_weights.hr_weight}, технические ×{session.report.score_weights.technical_weight}, практика ×{session.report.score_weights.practice_weight}.</p>}
       {session.report.training_outcome && <div className="rounded-xl border border-violet-400/20 bg-violet-400/5 p-3 text-sm">
         <b>{session.report.training_outcome}</b><p className="mt-1 text-zinc-300">{session.report.grade_alignment}</p>
         <p className="mt-1 text-xs text-zinc-400">Надёжность учебной оценки: {session.report.confidence} · {session.report.question_count} вопрос(ов).</p></div>}

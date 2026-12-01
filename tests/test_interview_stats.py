@@ -32,6 +32,15 @@ class InterviewStatsTest(unittest.TestCase):
         ], [])
         self.assertFalse(stats["sessions"][1]["comparison"]["comparable"])
 
+    def test_changed_scoring_weights_are_not_compared(self):
+        old = session("2026-01-01", "Junior", 50, ["Python", "SQL"])
+        new = session("2026-01-02", "Junior", 70, ["Python", "SQL"])
+        new["report"]["score_weights"] = {"hr_weight": 1, "technical_weight": 2,
+                                            "practice_weight": 1}
+        comparison = training_statistics([old, new], [])["sessions"][1]["comparison"]
+        self.assertFalse(comparison["comparable"])
+        self.assertIsNone(comparison["score_delta"])
+
 
 if __name__ == "__main__":
     unittest.main()

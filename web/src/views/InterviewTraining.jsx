@@ -36,6 +36,7 @@ export default function InterviewTraining({ navigate, user, config }) {
   const [marketProfession, setMarketProfession] = useState("");
   const [settings, setSettings] = useState(null);
   const [aiSettings, setAiSettings] = useState(null);
+  const [scoringSettings, setScoringSettings] = useState(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [goals, setGoals] = useState(null);
   const [sessions, setSessions] = useState(null);
@@ -72,8 +73,9 @@ export default function InterviewTraining({ navigate, user, config }) {
   }, [tab, activeMarketProfession, market]);
   useEffect(() => {
     if (tab !== "settings" || !user?.is_admin) return;
-    Promise.all([api("/api/interview-training/settings"), api("/api/interview-training/ai-settings")])
-      .then(([marketData, aiData]) => { setSettings(marketData); setAiSettings(aiData); }).catch((e) => setError(e.message));
+    Promise.all([api("/api/interview-training/settings"), api("/api/interview-training/ai-settings"),
+      api("/api/interview-training/scoring-settings")])
+      .then(([marketData, aiData, scoringData]) => { setSettings(marketData); setAiSettings(aiData); setScoringSettings(scoringData); }).catch((e) => setError(e.message));
   }, [tab, user?.is_admin]);
   useEffect(() => {
     if (tab === "new") api("/api/interview-training/goals").then((result) => setGoals(result.goals)).catch((e) => setError(e.message));
@@ -125,6 +127,8 @@ export default function InterviewTraining({ navigate, user, config }) {
       setSettings((current) => ({ ...current, settings: result.settings }));
       const aiResult = await api("/api/interview-training/ai-settings", { method: "PUT", body: aiSettings.settings });
       setAiSettings((current) => ({ ...current, settings: aiResult.settings }));
+      const scoringResult = await api("/api/interview-training/scoring-settings", { method: "PUT", body: scoringSettings.settings });
+      setScoringSettings(scoringResult);
       toast("Настройки модуля сохранены", "success");
     } catch (e) { setError(e.message); }
     finally { setSettingsBusy(false); }
@@ -238,7 +242,7 @@ export default function InterviewTraining({ navigate, user, config }) {
         <div className="flex gap-2"><button className="btn-primary" onClick={() => openTraining(item.id)}>{item.status === "completed" ? "Отчёт" : "Продолжить"}</button>
           <button className="btn-ghost" onClick={() => deleteTraining(item.id)}>Удалить</button></div></article>)
         : <p className="rounded-xl border border-white/10 bg-ink-900 p-5 text-sm text-zinc-400">Тренировок пока нет.</p>}</section>
-    : tab === "settings" ? !settings || !aiSettings ? <Spinner className="h-6 w-6" /> : <form onSubmit={saveSettings} className="max-w-2xl space-y-4 rounded-2xl border border-white/10 bg-ink-900 p-5">
+    : tab === "settings" ? !settings || !aiSettings || !scoringSettings ? <Spinner className="h-6 w-6" /> : <form onSubmit={saveSettings} className="max-w-2xl space-y-4 rounded-2xl border border-white/10 bg-ink-900 p-5">
       <h2 className="text-lg font-semibold">HeadHunter</h2>
       <p className="text-sm text-zinc-400">Данные загружаются через официальный API. Автоматическое обновление запускается при открытии рынка труда, если данные устарели.</p>
       <p className="text-sm text-zinc-400">Токен API: {settings.token_configured ? "задан на сервере" : "не задан; доступ зависит от публичных лимитов HeadHunter"}. Для настройки укажите переменные AI_ANKI_HH_TOKEN и AI_ANKI_HH_USER_AGENT на сервере.</p>
@@ -253,6 +257,12 @@ export default function InterviewTraining({ navigate, user, config }) {
         <label key={key} className="block text-sm text-zinc-300">{label}<select value={aiSettings.settings[key]} onChange={(e) => setAiSettings((current) => ({ ...current, settings: { ...current.settings, [key]: e.target.value } }))}
           className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white"><option value="">Основная модель</option>
           {aiSettings.providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name} · {provider.model}</option>)}</select></label>)}
+      <h2 className="border-t border-white/10 pt-4 text-lg font-semibold">Веса оценивания</h2>
+      <p className="text-sm text-zinc-400">Относительный вес каждого ответа в итоговом балле. Значение 1 сохраняет равный вес. Новые значения действуют только для будущих сессий.</p>
+      {[["hr_weight", "HR"], ["technical_weight", "Технические вопросы"], ["practice_weight", "Практические задания"]].map(([key, label]) =>
+        <label key={key} className="block text-sm text-zinc-300">{label}<input type="number" min="1" max="5" value={scoringSettings.settings[key]}
+          onChange={(e) => setScoringSettings((current) => ({ ...current, settings: { ...current.settings, [key]: Number(e.target.value) } }))}
+          className="mt-1 block w-24 rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white" /></label>)}
       <button className="btn-primary" disabled={settingsBusy}>{settingsBusy ? "Сохраняем…" : "Сохранить настройки"}</button>
     </form> : tab === "market" ? <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3"><label className="text-sm text-zinc-300">Профессия

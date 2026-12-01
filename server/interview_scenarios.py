@@ -117,6 +117,7 @@ def build_scenario(services, ctx, profession: dict, goal: dict,
                    sections: list[str] | None = None, feedback_mode: str = "training",
                    focus_topics: list[str] | None = None, strict_focus: bool = False,
                    exclude_questions: list[str] | None = None, question_client_factory=None,
+                   score_weights: dict | None = None,
                    company_profile: dict | None = None) -> dict:
     relevant = relevant_vacancies(goal, vacancies)
     signal = salary_signal(goal, relevant)
@@ -217,6 +218,7 @@ def build_scenario(services, ctx, profession: dict, goal: dict,
     return {"version": 1, "profession_id": profession["id"], "profession_title": profession["title"],
             "goal": session_goal, "market_sample_size": len(relevant), "salary_signal": signal,
             "format": format, "feedback_mode": feedback_mode, "focus_topics": focus_topics or [],
+            "score_weights": score_weights or {"hr_weight": 1, "technical_weight": 1, "practice_weight": 1},
             "scenario_plan": {"stages": stages, "estimated_minutes": sum(stage["minutes"] for stage in stages),
                               "company_context": company_context,
                               "basis": "Вопросы учебного трека, личной базы и доступных вакансий; "
@@ -230,6 +232,10 @@ def build_scenario(services, ctx, profession: dict, goal: dict,
 def build_report(document: dict) -> dict:
     questions = document["questions"]
     scores = [int(q["score"] or 0) for q in questions]
+    weights = document.get("score_weights") or {"hr_weight": 1, "technical_weight": 1, "practice_weight": 1}
+    question_weights = [weights.get("hr_weight" if q["kind"] == "hr" else
+                                    "practice_weight" if q["kind"] == "practice" else "technical_weight", 1)
+                        for q in questions]
     sections = {}
     topics = {}
     for question in questions:
@@ -237,7 +243,8 @@ def build_report(document: dict) -> dict:
         topics.setdefault(question["topic"], []).append(int(question["score"] or 0))
     strengths = [q["topic"] for q in questions if (q["score"] or 0) >= 75]
     gaps = [q["topic"] for q in questions if (q["score"] or 0) < 60]
-    score = round(sum(scores) / len(scores), 1) if scores else 0
+    score = round(sum(value * weight for value, weight in zip(scores, question_weights)) /
+                  sum(question_weights), 1) if question_weights else 0
     matrix = []
     for topic, values in topics.items():
         observed = round(sum(values) / len(values), 1)
@@ -249,6 +256,7 @@ def build_report(document: dict) -> dict:
                "Нужна точечная подготовка" if score >= 60 else "Нужна дополнительная подготовка")
     confidence = "низкая" if len(questions) < 5 else "ограниченная" if len(questions) < 10 else "умеренная"
     return {"score": score, "training_outcome": outcome,
+            "score_weights": weights,
             "grade_alignment": ("Ответы по проверенным темам соответствуют выбранному грейду" if score >= 75
                                 else "По проверенным темам есть пробелы для выбранного грейда"),
             "confidence": confidence, "question_count": len(questions),

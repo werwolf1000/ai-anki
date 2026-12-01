@@ -108,6 +108,7 @@ class InterviewTrainingStoreTest(unittest.TestCase):
             "reference": "Нужно проверить основную и граничную ветви.", "shared": True}).status_code, 403)
         self.assertEqual(client.get("/api/interview-training/settings").status_code, 403)
         self.assertEqual(client.get("/api/interview-training/ai-settings").status_code, 403)
+        self.assertEqual(client.get("/api/interview-training/scoring-settings").status_code, 403)
         current.user.is_admin = True
         companies = client.get("/api/interview-training/companies").json()["companies"]
         self.assertEqual(len(companies), 5)
@@ -129,6 +130,12 @@ class InterviewTrainingStoreTest(unittest.TestCase):
             "scenario_provider": "ollama", "evaluation_provider": "", "market_provider": "ollama"})
         self.assertEqual(ai_saved.status_code, 200)
         self.assertEqual(client.get("/api/interview-training/ai-settings").json()["settings"]["market_provider"], "ollama")
+        self.assertEqual(client.put("/api/interview-training/scoring-settings", json={
+            "hr_weight": 0, "technical_weight": 2, "practice_weight": 3}).status_code, 422)
+        scoring = client.put("/api/interview-training/scoring-settings", json={
+            "hr_weight": 1, "technical_weight": 2, "practice_weight": 3})
+        self.assertEqual(scoring.status_code, 200)
+        self.assertEqual(client.get("/api/interview-training/scoring-settings").json()["settings"]["practice_weight"], 3)
         market = client.get("/api/interview-training/market/track:python")
         self.assertEqual(market.status_code, 200)
         self.assertEqual(market.json()["summary"]["vacancy_count"], 0)
@@ -152,7 +159,9 @@ class InterviewTrainingStoreTest(unittest.TestCase):
         self.addCleanup(migrated.db.close)
         self.assertEqual(migrated.get_profession(3, "custom:old")["title"], "Старая профессия")
         self.assertEqual(migrated.market_settings()["refresh_hours"], 24)
-        self.assertEqual(migrated.db.execute("PRAGMA user_version").fetchone()[0], 11)
+        self.assertEqual(migrated.scoring_settings(), {"hr_weight": 1, "technical_weight": 1,
+                                                        "practice_weight": 1})
+        self.assertEqual(migrated.db.execute("PRAGMA user_version").fetchone()[0], 12)
 
 
 if __name__ == "__main__":

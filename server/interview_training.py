@@ -53,6 +53,12 @@ class ModuleAISettingsInput(BaseModel):
     market_provider: str = Field(default="", max_length=100)
 
 
+class ScoringSettingsInput(BaseModel):
+    hr_weight: int = Field(default=1, ge=1, le=5)
+    technical_weight: int = Field(default=1, ge=1, le=5)
+    practice_weight: int = Field(default=1, ge=1, le=5)
+
+
 class CareerGoalInput(BaseModel):
     profession_id: str = Field(min_length=1, max_length=100)
     position: str = Field(default="", max_length=160)
@@ -208,6 +214,18 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         if any(value not in valid for value in body.model_dump().values()):
             raise HTTPException(422, "Выберите подключённого провайдера ИИ")
         return {"settings": store.save_ai_settings(**body.model_dump())}
+
+    @router.get("/scoring-settings")
+    def get_scoring_settings(ctx: UserContext = Depends(current_ctx)) -> dict:
+        if not getattr(ctx.user, "is_admin", False):
+            raise HTTPException(403, "Только для администратора")
+        return {"settings": store.scoring_settings()}
+
+    @router.put("/scoring-settings")
+    def update_scoring_settings(body: ScoringSettingsInput, ctx: UserContext = Depends(current_ctx)) -> dict:
+        if not getattr(ctx.user, "is_admin", False):
+            raise HTTPException(403, "Только для администратора")
+        return {"settings": store.save_scoring_settings(**body.model_dump())}
 
     @router.get("/professions")
     def professions(ctx: UserContext = Depends(current_ctx)) -> dict:
@@ -615,6 +633,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
                                       feedback_mode=body.feedback_mode, focus_topics=focus_topics,
                                       strict_focus=bool(body.focus_topic.strip()),
                                       exclude_questions=excluded,
+                                      score_weights=store.scoring_settings(),
                                       question_client_factory=lambda: role_client(ctx, "scenario_provider"),
                                       company_profile=company_profile)
         except ValueError as exc:

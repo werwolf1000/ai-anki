@@ -34,6 +34,18 @@ class InterviewScenarioTest(unittest.TestCase):
         self.assertEqual(report["confidence"], "низкая")
         self.assertNotIn("фактического грейда", report["grade_alignment"])
 
+    def test_report_uses_session_scoring_weights(self):
+        questions = [{"kind": kind, "topic": kind, "score": score,
+                      "card": {"question": kind, "reference": "Эталон"},
+                      "answer": "Ответ", "feedback": "Оценка"}
+                     for kind, score in (("hr", 20), ("technical", 80), ("practice", 100))]
+        report = build_report({"questions": questions, "score_weights": {
+            "hr_weight": 1, "technical_weight": 2, "practice_weight": 3},
+            "salary_signal": {"sample_size": 0}, "market_sample_size": 0})
+        self.assertEqual(report["score"], 80)
+        self.assertEqual(report["section_scores"], {"hr": 20, "technical": 80, "practice": 100})
+        self.assertEqual(report["score_weights"]["practice_weight"], 3)
+
     def test_plan_links_existing_lesson_and_decks(self):
         lesson = get_syllabus("pro_python").lesson_titles()[0]
         progress = {"due": 4}

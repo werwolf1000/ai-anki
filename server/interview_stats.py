@@ -21,11 +21,14 @@ def training_statistics(sessions: list[dict], plans: list[dict]) -> dict:
             previous_topics = {item["name"] for item in previous["report"].get("competencies", [])}
             overlap = len(topics & previous_topics) / len(topics | previous_topics) if topics | previous_topics else 0
             same_grade = session["goal"].get("grade") == previous["goal"].get("grade")
+            default_weights = {"hr_weight": 1, "technical_weight": 1, "practice_weight": 1}
+            same_weights = (report.get("score_weights", default_weights) ==
+                            previous["report"].get("score_weights", default_weights))
             similar_coverage = overlap >= 0.5 and abs(len(session["questions"]) - len(previous["questions"])) <= 1
             comparison = {"previous_id": previous["id"], "topic_overlap": round(overlap, 2),
-                          "comparable": same_grade and similar_coverage,
+                          "comparable": same_grade and same_weights and similar_coverage,
                           "score_delta": round(report["score"] - previous["report"]["score"], 1)
-                          if same_grade and similar_coverage else None}
+                          if same_grade and same_weights and similar_coverage else None}
         entry = {"id": session["id"], "goal_id": session["goal_id"],
                  "profession_title": session["profession_title"], "grade": session["goal"].get("grade"),
                  "started_at": session["started_at"], "score": report["score"],
@@ -46,4 +49,4 @@ def training_statistics(sessions: list[dict], plans: list[dict]) -> dict:
                               "session_count": len(values)} for key, values in competency_scores.items()],
             "plan_count": len(plans), "plan_tasks_done": sum(bool(task["done"]) for task in tasks),
             "plan_tasks_total": len(tasks),
-            "comparison_note": "Изменение балла показано только для одного грейда и сценариев с пересечением проверенных тем не менее 50%."}
+            "comparison_note": "Изменение балла показано только при одинаковом грейде и весах оценивания, пересечении проверенных тем не менее 50%."}
