@@ -7,11 +7,14 @@ import VoiceButton from "./VoiceButton";
 
 const CodeEditor = lazy(() => import("./CodeEditor"));
 
-export default function TrainingRun({ session, onChange, onBack, config }) {
+export default function TrainingRun({ session, onChange, onBack, onStartPlan, config }) {
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [run, setRun] = useState(null);
+  const [planDays, setPlanDays] = useState(14);
+  const [planMinutes, setPlanMinutes] = useState(60);
+  const [planDate, setPlanDate] = useState("");
   const endRef = useRef(null);
   const toast = useToast();
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [session.index]);
@@ -83,6 +86,12 @@ export default function TrainingRun({ session, onChange, onBack, config }) {
       <div className="space-y-2">{session.report.competencies.map((item) => <div key={item.name} className="flex justify-between gap-3 border-b border-white/5 pb-2 text-sm">
         <span>{item.name}</span><span className="text-zinc-400">{item.score}/100 · {item.sample_size} вопрос(ов)</span></div>)}</div>
       {session.report.gaps.length > 0 && <div><h4 className="font-semibold text-amber-300">Темы для подготовки</h4><p className="mt-1 text-sm text-zinc-300">{session.report.gaps.join(", ")}</p></div>}
+      <div className="space-y-3 rounded-xl border border-violet-400/20 bg-violet-400/5 p-4"><h4 className="font-semibold">Начать подготовку по результатам</h4>
+        <div className="flex flex-wrap gap-3"><label className="text-sm">Срок<select value={planDays} onChange={(e) => setPlanDays(Number(e.target.value))} className="ml-2 rounded-lg border border-white/10 bg-ink-950 px-2 py-1">
+          {[7, 14, 30, 60].map((days) => <option key={days} value={days}>{days} дней</option>)}</select></label>
+          <label className="text-sm">Минут в день<input type="number" min={15} max={240} value={planMinutes} onChange={(e) => setPlanMinutes(Number(e.target.value))} className="ml-2 w-20 rounded-lg border border-white/10 bg-ink-950 px-2 py-1" /></label>
+          <label className="text-sm">Дата интервью<input type="date" value={planDate} onChange={(e) => setPlanDate(e.target.value)} className="ml-2 rounded-lg border border-white/10 bg-ink-950 px-2 py-1" /></label></div>
+        <button className="btn-primary" onClick={() => onStartPlan({ session_id: session.id, days: planDays, minutes_per_day: planMinutes, target_date: planDate || null })}>Создать план</button></div>
       <details className="text-sm"><summary className="cursor-pointer text-violet-300">Разбор вопросов и ожидаемых ответов</summary>
         <div className="mt-3 space-y-3">{session.report.questions.map((item, index) => <div key={index} className="rounded-xl bg-white/5 p-3">
           <div className="font-semibold">{index + 1}. {item.question}</div><p className="mt-2 text-zinc-300">Ваш ответ: {item.answer}</p>

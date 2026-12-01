@@ -5,7 +5,7 @@ from typing import Callable, Literal
 import threading
 import os
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -16,6 +16,7 @@ from server.interview_scenarios import _ai_questions, build_report, build_scenar
 from server.interview_training_store import utc_now
 from app.deck import Card
 from server.practice import WorkerClient
+from server.interview_plans import build_plan
 from server.services import AppServices, UserContext
 
 
@@ -97,6 +98,17 @@ class QuestionInput(BaseModel):
 class GenerateQuestionsInput(BaseModel):
     profession_id: str = Field(min_length=1, max_length=100)
     grade: Literal["Intern", "Junior", "Junior+", "Middle", "Middle+", "Senior", "Lead"] = "Junior"
+
+
+class PlanInput(BaseModel):
+    session_id: str = Field(min_length=1, max_length=100)
+    days: Literal[7, 14, 30, 60] = 14
+    minutes_per_day: int = Field(default=60, ge=15, le=240)
+    target_date: date | None = None
+
+
+class PlanTaskInput(BaseModel):
+    done: bool
 
 
 def build_router(services: AppServices, current_ctx: Callable[..., UserContext]) -> APIRouter:
@@ -257,6 +269,63 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
     def remove_question(question_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
         if not store.delete_question(ctx.user.id, question_id, getattr(ctx.user, "is_admin", False)):
             raise HTTPException(404, "Вопрос не найден")
+        return {"ok": True}
+
+    @router.get("/plans")
+    def plans(ctx: UserContext = Depends(current_ctx)) -> dict:
+        return {"plans": store.plans(ctx.user.id)}
+
+    @router.post("/plans", status_code=201)
+    def create_plan(body: PlanInput, ctx: UserContext = Depends(current_ctx)) -> dict:
+        session = store.session(ctx.user.id, body.session_id)
+        if session is None:
+            raise HTTPException(404, "Собеседование не найдено")
+        if session["status"] != "completed":
+            raise HTTPException(409, "Завершите собеседование перед созданием плана")
+        profession = store.get_profession(ctx.user.id, session["profession_id"])
+        if profession is None:
+            raise HTTPException(404, "Профессия не найдена")
+        existing = store.plan_for_session(ctx.user.id, body.session_id)
+        if existing:
+            return {"plan": existing}
+        try:
+            document = build_plan(services, session, profession, days=body.days,
+                                  minutes_per_day=body.minutes_per_day,
+                                  target_date=body.target_date.isoformat() if body.target_date else None)
+            plan = store.add_plan(ctx.user.id, body.session_id, document)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"plan": plan}
+
+    @router.get("/plans/{plan_id}")
+    def get_plan(plan_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
+        plan = store.plan(ctx.user.id, plan_id)
+        if plan is None:
+            raise HTTPException(404, "План не найден")
+        return {"plan": plan}
+
+    @router.put("/plans/{plan_id}/tasks/{task_id}")
+    def update_plan_task(plan_id: str, task_id: str, body: PlanTaskInput,
+                         ctx: UserContext = Depends(current_ctx)) -> dict:
+        plan = store.plan(ctx.user.id, plan_id)
+        if plan is None:
+            raise HTTPException(404, "План не найден")
+        task = next((item for item in plan["tasks"] if item["id"] == task_id), None)
+        if task is None:
+            raise HTTPException(404, "Задание не найдено")
+        task["done"] = body.done
+        task["done_at"] = utc_now() if body.done else None
+        plan["completed_count"] = sum(item["done"] for item in plan["tasks"])
+        document = {key: value for key, value in plan.items()
+                    if key not in ("id", "session_id", "revision", "created_at", "updated_at")}
+        if not store.save_plan(ctx.user.id, plan_id, plan["revision"], document):
+            raise HTTPException(409, "План изменён в другой вкладке. Обновите страницу.")
+        return get_plan(plan_id, ctx)
+
+    @router.delete("/plans/{plan_id}")
+    def remove_plan(plan_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
+        if not store.delete_plan(ctx.user.id, plan_id):
+            raise HTTPException(404, "План не найден")
         return {"ok": True}
 
     @router.post("/goals", status_code=201)

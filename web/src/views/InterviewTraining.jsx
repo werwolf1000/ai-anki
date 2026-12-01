@@ -6,6 +6,7 @@ import CareerGoals from "../components/CareerGoals";
 import TrainingRun from "../components/TrainingRun";
 import InterviewCompanies from "../components/InterviewCompanies";
 import InterviewQuestions from "../components/InterviewQuestions";
+import PreparationPlans from "../components/PreparationPlans";
 
 const list = (value) => value.split(/[,\n]/).map((part) => part.trim()).filter(Boolean);
 const joined = (value) => (value || []).join(", ");
@@ -39,6 +40,7 @@ export default function InterviewTraining({ navigate, user, config }) {
   const [selectedGoal, setSelectedGoal] = useState("");
   const [includePractice, setIncludePractice] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [planToOpen, setPlanToOpen] = useState(null);
   const toast = useToast();
 
   const load = useCallback(async () => {
@@ -94,6 +96,13 @@ export default function InterviewTraining({ navigate, user, config }) {
       setSessions((items) => items.filter((item) => item.id !== id));
       toast("Тренировка удалена", "success");
     } catch (e) { setError(e.message); }
+  }
+
+  async function createPlan(body) {
+    setError("");
+    try { const result = await api("/api/interview-training/plans", { method: "POST", body });
+      setPlanToOpen(result.plan); setTab("plan"); toast("План подготовки создан", "success"); }
+    catch (e) { setError(e.message); }
   }
 
   async function saveSettings(event) {
@@ -157,7 +166,7 @@ export default function InterviewTraining({ navigate, user, config }) {
     <header><h1 className="text-3xl font-extrabold tracking-tight">Собеседования</h1>
       <p className="mt-2 max-w-3xl text-sm text-zinc-400">Подготовка к трудоустройству по профессиям и требованиям работодателей.</p></header>
     <nav className="flex flex-wrap gap-2 border-b border-white/10 pb-3" aria-label="Разделы собеседований">
-      {[{ id: "overview", label: "Обзор" }, { id: "market", label: "Рынок труда" }, { id: "professions", label: "Профессии" }, { id: "companies", label: "Компании" }, { id: "questions", label: "База вопросов" }, { id: "goals", label: "Карьерные цели" }, { id: "new", label: "Новое собеседование" }, { id: "history", label: "История" }, ...(user?.is_admin ? [{ id: "settings", label: "Настройки модуля" }] : [])].map((item) =>
+      {[{ id: "overview", label: "Обзор" }, { id: "market", label: "Рынок труда" }, { id: "professions", label: "Профессии" }, { id: "companies", label: "Компании" }, { id: "questions", label: "База вопросов" }, { id: "goals", label: "Карьерные цели" }, { id: "new", label: "Новое собеседование" }, { id: "history", label: "История" }, { id: "plan", label: "План подготовки" }, ...(user?.is_admin ? [{ id: "settings", label: "Настройки модуля" }] : [])].map((item) =>
         <button key={item.id} className={tab === item.id ? "btn-primary" : "btn-ghost"} aria-current={tab === item.id ? "page" : undefined}
           onClick={() => { setTab(item.id); setEditing(null); setError(""); }}>{item.label}</button>)}
     </nav>
@@ -171,10 +180,11 @@ export default function InterviewTraining({ navigate, user, config }) {
         <h2 className="mt-4 text-xl font-semibold">Связь с обучением</h2>
         <p className="mt-2 text-sm text-zinc-400">Встроенные профессии связаны с учебниками и колодами AI Anki.</p>
         <button className="btn-ghost mt-5" onClick={() => navigate({ view: "tracks" })}>Открыть учебные треки</button></section>
-    </div> : tab === "run" && run ? <TrainingRun session={run} onChange={setRun} onBack={() => setTab("history")} config={config} />
+    </div> : tab === "run" && run ? <TrainingRun session={run} onChange={setRun} onBack={() => setTab("history")} onStartPlan={createPlan} config={config} />
     : tab === "goals" ? <CareerGoals professions={professions} onStart={(goal) => startTraining(goal.id)} />
     : tab === "companies" ? <InterviewCompanies user={user} />
     : tab === "questions" ? <InterviewQuestions professions={professions} user={user} />
+    : tab === "plan" ? <PreparationPlans initialPlan={planToOpen} navigate={navigate} onRetake={startTraining} />
     : tab === "new" ? !goals ? <Spinner className="h-6 w-6" /> : <section className="max-w-2xl space-y-5 rounded-2xl border border-white/10 bg-ink-900 p-5">
       <h2 className="text-xl font-semibold">Новое собеседование</h2>
       {goals.length ? <><label className="block text-sm text-zinc-300">Карьерная цель<select value={selectedGoal || goals[0].id} onChange={(e) => setSelectedGoal(e.target.value)}

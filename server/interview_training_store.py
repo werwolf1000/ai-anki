@@ -136,6 +136,17 @@ class InterviewTrainingStore:
                 );
                 CREATE INDEX IF NOT EXISTS interview_questions_lookup
                     ON interview_questions(profession_id, owner_id, company_name, grade);
+                CREATE TABLE IF NOT EXISTS training_plans (
+                    id TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    session_id TEXT NOT NULL,
+                    document TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(user_id, session_id)
+                );
+                CREATE INDEX IF NOT EXISTS training_plans_owner ON training_plans(user_id, updated_at);
             """)
             self.db.execute("""INSERT OR IGNORE INTO interview_market_settings VALUES (1, 1, 24, 40)""")
             self.db.execute("""UPDATE market_refreshes SET status='failed', finished_at=?,
@@ -146,7 +157,7 @@ class InterviewTrainingStore:
                                  json.dumps({"stages": [], "technologies": [], "locations": [],
                                              "source_url": "", "source_kind": "not_provided", "verified_at": None},
                                             ensure_ascii=False), utc_now(), utc_now()))
-            self.db.execute("PRAGMA user_version = 6")
+            self.db.execute("PRAGMA user_version = 7")
         self.sync_tracks(tracks_path)
 
     def sync_tracks(self, tracks_path: Path) -> None:
@@ -236,6 +247,8 @@ class InterviewTrainingStore:
                 self.db.execute("""DELETE FROM training_sessions WHERE user_id=? AND goal_id IN
                     (SELECT id FROM career_goals WHERE user_id=? AND profession_id=?)""",
                     (user_id, user_id, profession_id))
+                self.db.execute("""DELETE FROM training_plans WHERE user_id=? AND session_id NOT IN
+                    (SELECT id FROM training_sessions WHERE user_id=?)""", (user_id, user_id))
                 self.db.execute("""DELETE FROM training_code_runs WHERE user_id=? AND session_id NOT IN
                     (SELECT id FROM training_sessions WHERE user_id=?)""", (user_id, user_id))
                 self.db.execute("DELETE FROM career_goals WHERE user_id=? AND profession_id=?", (user_id, profession_id))
@@ -340,6 +353,8 @@ class InterviewTrainingStore:
 
     def delete_goal(self, user_id: int, goal_id: str) -> bool:
         with self.lock, self.db:
+            self.db.execute("""DELETE FROM training_plans WHERE user_id=? AND session_id IN
+                (SELECT id FROM training_sessions WHERE user_id=? AND goal_id=?)""", (user_id, user_id, goal_id))
             self.db.execute("""DELETE FROM training_code_runs WHERE user_id=? AND session_id IN
                 (SELECT id FROM training_sessions WHERE user_id=? AND goal_id=?)""", (user_id, user_id, goal_id))
             self.db.execute("DELETE FROM training_sessions WHERE user_id=? AND goal_id=?", (user_id, goal_id))
@@ -384,6 +399,7 @@ class InterviewTrainingStore:
 
     def delete_session(self, user_id: int, session_id: str) -> bool:
         with self.lock, self.db:
+            self.db.execute("DELETE FROM training_plans WHERE user_id=? AND session_id=?", (user_id, session_id))
             self.db.execute("DELETE FROM training_code_runs WHERE user_id=? AND session_id=?", (user_id, session_id))
             cursor = self.db.execute("DELETE FROM training_sessions WHERE user_id=? AND id=?",
                                      (user_id, session_id))
@@ -496,4 +512,54 @@ class InterviewTrainingStore:
         with self.lock, self.db:
             cursor = self.db.execute("""DELETE FROM interview_questions WHERE id=?
                 AND (owner_id=? OR (owner_id IS NULL AND ?))""", (question_id, user_id, int(is_admin)))
+        return cursor.rowcount == 1
+
+    @staticmethod
+    def _plan(row: sqlite3.Row) -> dict:
+        return {"id": row["id"], "session_id": row["session_id"], "revision": row["revision"],
+                "created_at": row["created_at"], "updated_at": row["updated_at"],
+                **json.loads(row["document"])}
+
+    def plans(self, user_id: int) -> list[dict]:
+        with self.lock:
+            rows = self.db.execute("SELECT * FROM training_plans WHERE user_id=? ORDER BY updated_at DESC",
+                                   (user_id,)).fetchall()
+        return [self._plan(row) for row in rows]
+
+    def plan(self, user_id: int, plan_id: str) -> dict | None:
+        with self.lock:
+            row = self.db.execute("SELECT * FROM training_plans WHERE id=? AND user_id=?",
+                                  (plan_id, user_id)).fetchone()
+        return self._plan(row) if row else None
+
+    def plan_for_session(self, user_id: int, session_id: str) -> dict | None:
+        with self.lock:
+            row = self.db.execute("SELECT * FROM training_plans WHERE session_id=? AND user_id=?",
+                                  (session_id, user_id)).fetchone()
+        return self._plan(row) if row else None
+
+    def add_plan(self, user_id: int, session_id: str, document: dict) -> dict:
+        session = self.session(user_id, session_id)
+        if session is None or session["status"] != "completed":
+            raise ValueError("Нужно завершённое собеседование")
+        existing = self.plan_for_session(user_id, session_id)
+        if existing:
+            return existing
+        plan_id, timestamp = secrets.token_hex(16), utc_now()
+        with self.lock, self.db:
+            self.db.execute("INSERT INTO training_plans VALUES (?,?,?,?,?,?,?)",
+                            (plan_id, user_id, session_id, json.dumps(document, ensure_ascii=False), 0,
+                             timestamp, timestamp))
+        return self.plan(user_id, plan_id)
+
+    def save_plan(self, user_id: int, plan_id: str, revision: int, document: dict) -> bool:
+        with self.lock, self.db:
+            cursor = self.db.execute("""UPDATE training_plans SET document=?, revision=revision+1,
+                updated_at=? WHERE user_id=? AND id=? AND revision=?""",
+                (json.dumps(document, ensure_ascii=False), utc_now(), user_id, plan_id, revision))
+        return cursor.rowcount == 1
+
+    def delete_plan(self, user_id: int, plan_id: str) -> bool:
+        with self.lock, self.db:
+            cursor = self.db.execute("DELETE FROM training_plans WHERE id=? AND user_id=?", (plan_id, user_id))
         return cursor.rowcount == 1

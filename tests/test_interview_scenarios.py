@@ -9,6 +9,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from server.interview_scenarios import build_scenario, salary_signal, relevant_vacancies
+from server.interview_plans import build_plan
+from server.syllabus import get_syllabus
 from server.interview_training import build_router
 from server.interview_training_store import InterviewTrainingStore
 
@@ -17,6 +19,17 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class InterviewScenarioTest(unittest.TestCase):
+    def test_plan_links_existing_lesson_and_decks(self):
+        lesson = get_syllabus("pro_python").lesson_titles()[0]
+        services = SimpleNamespace(books=SimpleNamespace(deck_ids=lambda _sy: {"qa": "qa-id", "live": "live-id"}))
+        session = {"status": "completed", "profession_title": "Python-разработчик", "goal_id": "goal-1",
+                   "report": {"competencies": [{"name": lesson, "score": 40, "sample_size": 1}]}}
+        plan = build_plan(services, session, {"book_id": "pro_python"}, days=14, minutes_per_day=60)
+        self.assertTrue(any(t["kind"] == "lesson" and t["lesson"] == lesson and t["book_id"] == "pro_python"
+                            for t in plan["tasks"]))
+        self.assertTrue(any(t["kind"] == "cards" and t["deck_id"] == "qa-id" for t in plan["tasks"]))
+        self.assertTrue(any(t["kind"] == "practice" and t["deck_id"] == "live-id" for t in plan["tasks"]))
+
     def test_curated_question_bank_can_drive_custom_profession(self):
         bank = [{"grade": "Junior", "company_name": "", "section": "technical", "language": "",
                  "question": f"Вопрос {index} о профессии", "reference": "Проверяемый ожидаемый ответ",
@@ -95,8 +108,25 @@ class InterviewScenarioTest(unittest.TestCase):
                     self.assertNotIn("certificate", finished)
                     self.assertEqual(resumed.post(f"/api/interview-training/sessions/{session_id}/answers",
                                                   json={"answer": "Ещё ответ"}).status_code, 409)
+                    created_plan = resumed.post("/api/interview-training/plans", json={
+                        "session_id": session_id, "days": 7, "minutes_per_day": 60})
+                    self.assertEqual(created_plan.status_code, 201)
+                    plan = created_plan.json()["plan"]
+                    self.assertTrue(plan["tasks"])
+                    self.assertEqual(plan["completed_count"], 0)
+                    task_id = plan["tasks"][0]["id"]
+                    current.user.id = 2
+                    self.assertEqual(resumed.get(f"/api/interview-training/plans/{plan['id']}").status_code, 404)
+                    self.assertEqual(resumed.put(f"/api/interview-training/plans/{plan['id']}/tasks/{task_id}",
+                                                 json={"done": True}).status_code, 404)
+                    current.user.id = 1
+                    updated = resumed.put(f"/api/interview-training/plans/{plan['id']}/tasks/{task_id}",
+                                          json={"done": True})
+                    self.assertEqual(updated.status_code, 200)
+                    self.assertEqual(updated.json()["plan"]["completed_count"], 1)
                     self.assertEqual(resumed.delete(f"/api/interview-training/goals/{goal['id']}").status_code, 200)
                     self.assertEqual(resumed.get(f"/api/interview-training/sessions/{session_id}").status_code, 404)
+                    self.assertEqual(resumed.get(f"/api/interview-training/plans/{plan['id']}").status_code, 404)
                 finally:
                     reopened.db.close()
             finally:
