@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { BookOpenText, Briefcase, FolderCode, LayoutDashboard, Layers, LogOut, Settings as SettingsIcon } from "lucide-react";
+import { BookOpenText, Briefcase, FolderCode, LayoutDashboard, Layers, LogOut, Settings as SettingsIcon, UsersRound } from "lucide-react";
 import { api, getServer, getToken, setToken, setUnauthorizedHandler } from "./lib/api";
 import { desktop, isDesktop } from "./lib/desktop";
 import { readRoute, writeRoute } from "./lib/route";
@@ -17,6 +17,7 @@ import Exam from "./views/Exam";
 import Interview from "./views/Interview";
 import Verify from "./views/Verify";
 import Practice from "./views/Practice";
+import AdminUsers from "./views/AdminUsers";
 
 const NAV = [
   { id: "dashboard", label: "Обзор", icon: LayoutDashboard },
@@ -26,6 +27,7 @@ const NAV = [
   { id: "textbook", label: "Учебник", icon: BookOpenText },
   { id: "settings", label: "Настройки", icon: SettingsIcon },
 ];
+const ADMIN_NAV = { id: "users", label: "Пользователи", icon: UsersRound };
 
 const VERIFY = typeof window !== "undefined" ? window.location.pathname.match(/^\/verify\/([\w-]+)/) : null;
 
@@ -59,8 +61,10 @@ function Root() {
   const restoring = useRef(false);
   const exiting = useRef(false); // вышли из занятия — ждём history.back(), сессию не восстанавливать
 
+  const navItems = user?.is_admin ? [...NAV, ADMIN_NAV] : NAV;
   const VIEWS = ["dashboard", "tracks", "practice", "decks", "textbook", "settings", "study"];
-  const view = VIEWS.includes(route.view) ? (route.view === "study" ? "decks" : route.view) : "dashboard";
+  const view = route.view === "users" && user?.is_admin ? "users"
+    : VIEWS.includes(route.view) ? (route.view === "study" ? "decks" : route.view) : "dashboard";
 
   /** Перейти: next — полный набор параметров нового экрана. */
   const navigate = useCallback((next, opts = {}) => {
@@ -224,7 +228,7 @@ function Root() {
     loadDecks().catch(() => {});
   }, [loadDecks, navigate, route.track]);
 
-  const subtitle = study ? study.deck_name : exam ? `Экзамен · ${exam.title}` : interview ? `Собеседование · ${interview.title}` : user ? NAV.find((n) => n.id === view)?.label : "";
+  const subtitle = study ? study.deck_name : exam ? `Экзамен · ${exam.title}` : interview ? `Собеседование · ${interview.title}` : user ? navItems.find((n) => n.id === view)?.label : "";
 
   return (
     <div className="flex h-full flex-col">
@@ -266,7 +270,7 @@ function Root() {
             </motion.div>
           ) : (
             <motion.div key="shell" className="flex h-full" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-              <Sidebar user={user} view={view} setView={setView} onLogout={logout}
+              <Sidebar user={user} view={view} setView={setView} onLogout={logout} navItems={navItems}
                 collapsed={sidebarCollapsed} onToggle={toggleSidebar} />
               <main className="min-w-0 flex-1 overflow-y-auto pb-24 md:pb-0">
                 <AnimatePresence mode="wait">
@@ -299,6 +303,7 @@ function Root() {
                       <Textbook user={user} decks={decks} reloadDecks={loadDecks} onStart={startStudy} route={route} navigate={navigate} />
                     )}
                     {view === "settings" && <Settings user={user} setUser={setUser} config={config} setConfig={setConfig} onLogout={logout} />}
+                    {view === "users" && user.is_admin && <AdminUsers currentUser={user} />}
                   </motion.div>
                 </AnimatePresence>
               </main>
@@ -310,7 +315,7 @@ function Root() {
   );
 }
 
-function Sidebar({ user, view, setView, onLogout, collapsed, onToggle }) {
+function Sidebar({ user, view, setView, onLogout, navItems, collapsed, onToggle }) {
   const initials = (user.display_name || user.username).slice(0, 2).toUpperCase();
   const labelClass = `whitespace-nowrap transition-opacity duration-150 motion-reduce:transition-none ${collapsed ? "opacity-0" : "opacity-100"}`;
   return (
@@ -326,7 +331,7 @@ function Sidebar({ user, view, setView, onLogout, collapsed, onToggle }) {
           </SidebarToggle>
         )}
         <nav className={`flex flex-col gap-1 ${isDesktop ? "mt-2" : ""}`}>
-          {NAV.map((n) => (
+          {navItems.map((n) => (
             <button
               key={n.id}
               onClick={() => setView(n.id)}
@@ -364,12 +369,12 @@ function Sidebar({ user, view, setView, onLogout, collapsed, onToggle }) {
       </aside>
 
       {/* мобильная нижняя навигация */}
-      <nav className="fixed inset-x-3 bottom-3 z-40 grid grid-cols-5 gap-1 rounded-2xl border border-white/[0.07] bg-ink-900/90 p-1.5 backdrop-blur-xl md:hidden">
-        {NAV.map((n) => (
+      <nav className="fixed inset-x-3 bottom-3 z-40 flex gap-1 overflow-x-auto rounded-2xl border border-white/[0.07] bg-ink-900/90 p-1.5 backdrop-blur-xl md:hidden">
+        {navItems.map((n) => (
           <button
             key={n.id}
             onClick={() => setView(n.id)}
-            className={`relative flex flex-col items-center gap-0.5 rounded-xl py-2 text-[11px] font-medium ${view === n.id ? "text-white" : "text-zinc-500"}`}
+            className={`relative flex min-w-16 flex-1 flex-col items-center gap-0.5 rounded-xl py-2 text-[11px] font-medium ${view === n.id ? "text-white" : "text-zinc-500"}`}
           >
             {view === n.id && <motion.span layoutId="nav-active-m" className="absolute inset-0 rounded-xl bg-white/[0.07]" />}
             <n.icon className="relative h-5 w-5" />

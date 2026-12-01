@@ -76,6 +76,14 @@ class ProfileIn(BaseModel):
     display_name: str
 
 
+class RoleIn(BaseModel):
+    is_admin: bool
+
+
+class AccessIn(BaseModel):
+    disabled: bool
+
+
 class SettingsIn(BaseModel):
     session_limit: int | None = None
     pass_score: int | None = None
@@ -135,6 +143,12 @@ def current_ctx(user: User = Depends(current_user)) -> UserContext:
     return services.context(user)
 
 
+def admin_user(user: User = Depends(current_user)) -> User:
+    if not user.is_admin:
+        raise HTTPException(403, "Только для администратора")
+    return user
+
+
 def _auth_response(user: User, client: str) -> dict:
     token = users.issue_token(user.id, client)
     return {"token": token, "user": user.public()}
@@ -152,13 +166,12 @@ def auth_status() -> dict:
 
 @app.post("/api/auth/register")
 def register(body: RegisterIn) -> dict:
-    first = users.count() == 0
-    if REGISTRATION == "closed" and not first:
-        raise HTTPException(403, "Регистрация закрыта администратором")
     try:
-        user = users.register(body.username, body.password, body.display_name)
+        user = users.request_registration(body.username, body.password, body.display_name, closed=REGISTRATION == "closed")
     except AuthError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise HTTPException(403 if str(exc) == "Регистрация закрыта администратором" else 400, str(exc)) from exc
+    if user is None:
+        return {"pending": True, "detail": "Заявка отправлена администратору"}
     if user.is_admin:
         services.adopt_legacy_data(user)
     return _auth_response(user, body.client)
@@ -198,6 +211,54 @@ def update_profile(body: ProfileIn, user: User = Depends(current_user)) -> dict:
     users.update_profile(user.id, body.display_name)
     updated = users.get(user.id)
     return {"user": updated.public() if updated else user.public()}
+
+
+@app.get("/api/admin/requests")
+def registration_requests(admin: User = Depends(admin_user)) -> dict:
+    return {"requests": users.pending_requests()}
+
+
+@app.post("/api/admin/requests/{request_id}/approve")
+def approve_registration(request_id: int, admin: User = Depends(admin_user)) -> dict:
+    try:
+        user = users.approve_request(request_id)
+    except AuthError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"user": user.public()}
+
+
+@app.delete("/api/admin/requests/{request_id}")
+def reject_registration(request_id: int, admin: User = Depends(admin_user)) -> dict:
+    try:
+        users.reject_request(request_id)
+    except AuthError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"ok": True}
+
+
+@app.get("/api/admin/users")
+def admin_users(admin: User = Depends(admin_user)) -> dict:
+    return {"users": users.list_users()}
+
+
+@app.post("/api/admin/users/{user_id}/role")
+def set_user_role(user_id: int, body: RoleIn, admin: User = Depends(admin_user)) -> dict:
+    try:
+        user = users.set_admin(user_id, body.is_admin)
+    except AuthError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"user": user.public()}
+
+
+@app.post("/api/admin/users/{user_id}/access")
+def set_user_access(user_id: int, body: AccessIn, admin: User = Depends(admin_user)) -> dict:
+    if user_id == admin.id and body.disabled:
+        raise HTTPException(409, "Нельзя заблокировать свой аккаунт")
+    try:
+        user = users.set_disabled(user_id, body.disabled)
+    except AuthError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"user": user.public()}
 
 
 # ── публичные ресурсы (картинки карточек) ───────────────────────────

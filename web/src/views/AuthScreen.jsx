@@ -18,6 +18,7 @@ export default function AuthScreen({ onAuth }) {
   const [form, setForm] = useState({ username: "", password: "", display_name: "", server: getServer() || DEFAULT_SERVER });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   const loadStatus = () =>
     api("/api/auth/status")
@@ -36,6 +37,7 @@ export default function AuthScreen({ onAuth }) {
   async function submit(e) {
     e.preventDefault();
     setError("");
+    setNotice("");
     setBusy(true);
     try {
       if (isDesktop) setServer(form.server);
@@ -43,6 +45,12 @@ export default function AuthScreen({ onAuth }) {
       const body = { username: form.username.trim(), password: form.password, client: isDesktop ? "desktop" : "web" };
       if (mode === "register") body.display_name = form.display_name.trim();
       const r = await api(path, { method: "POST", body });
+      if (r.pending) {
+        setForm((f) => ({ ...f, password: "" }));
+        setMode("login");
+        setNotice("Заявка отправлена. Войти можно после одобрения администратором.");
+        return;
+      }
       setToken(r.token);
       onAuth(r.user);
     } catch (err) {
@@ -150,7 +158,7 @@ export default function AuthScreen({ onAuth }) {
                     ? "Прогресс синхронизируется между браузером и приложением."
                     : status && !status.has_users
                       ? "Первый аккаунт станет администратором и получит существующий прогресс."
-                      : "У каждого пользователя своя статистика и настройки."}
+                      : "После отправки заявки администратор проверит регистрацию."}
                 </p>
               </div>
 
@@ -186,6 +194,7 @@ export default function AuthScreen({ onAuth }) {
               </div>
 
               <AnimatePresence>
+                {notice && <p role="status" className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-sm text-emerald-200">{notice}</p>}
                 {(error || status?.error) && (
                   <motion.div
                     initial={{ opacity: 0, height: 0 }}

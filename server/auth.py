@@ -54,6 +54,7 @@ class User:
     display_name: str
     is_admin: bool
     created_at: str
+    disabled: bool = False
 
     def public(self) -> dict:
         return {
@@ -62,6 +63,7 @@ class User:
             "display_name": self.display_name or self.username,
             "is_admin": self.is_admin,
             "created_at": self.created_at,
+            "disabled": self.disabled,
         }
 
 
@@ -84,6 +86,18 @@ class UserStore:
                     display_name TEXT NOT NULL DEFAULT '',
                     password_hash TEXT NOT NULL,
                     is_admin INTEGER NOT NULL DEFAULT 0,
+                    disabled INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                )"""
+            )
+            if "disabled" not in {row["name"] for row in self._db.execute("PRAGMA table_info(users)")}:
+                self._db.execute("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0")
+            self._db.execute(
+                """CREATE TABLE IF NOT EXISTS registration_requests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    display_name TEXT NOT NULL DEFAULT '',
+                    password_hash TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 )"""
             )
@@ -107,6 +121,7 @@ class UserStore:
             display_name=row["display_name"],
             is_admin=bool(row["is_admin"]),
             created_at=row["created_at"],
+            disabled=bool(row["disabled"]),
         )
 
     def count(self) -> int:
@@ -118,7 +133,7 @@ class UserStore:
             row = self._db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         return self._row_user(row)
 
-    def register(self, username: str, password: str, display_name: str = "") -> User:
+    def request_registration(self, username: str, password: str, display_name: str = "", *, closed: bool = False) -> User | None:
         username = username.strip()
         display_name = display_name.strip()[:60]
         if not USERNAME_RE.match(username):
@@ -127,13 +142,24 @@ class UserStore:
             raise AuthError(f"Пароль должен быть не короче {MIN_PASSWORD} символов")
         pw_hash = hash_password(password)
         with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
             first = int(self._db.execute("SELECT COUNT(*) FROM users").fetchone()[0]) == 0
+            if closed and not first:
+                raise AuthError("Регистрация закрыта администратором")
+            if self._db.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
+                raise AuthError("Такой логин уже занят")
+            if self._db.execute("SELECT 1 FROM registration_requests WHERE username=?", (username,)).fetchone():
+                raise AuthError("Заявка с таким логином уже ожидает рассмотрения")
             try:
-                cur = self._db.execute(
-                    "INSERT INTO users (username, display_name, password_hash, is_admin, created_at)"
-                    " VALUES (?, ?, ?, ?, ?)",
-                    (username, display_name, pw_hash, 1 if first else 0, _now()),
-                )
+                if first:
+                    cur = self._db.execute(
+                        "INSERT INTO users (username, display_name, password_hash, is_admin, created_at)"
+                        " VALUES (?, ?, ?, 1, ?)", (username, display_name, pw_hash, _now()))
+                else:
+                    self._db.execute(
+                        "INSERT INTO registration_requests (username, display_name, password_hash, created_at)"
+                        " VALUES (?, ?, ?, ?)", (username, display_name, pw_hash, _now()))
+                    return None
             except sqlite3.IntegrityError as exc:
                 raise AuthError("Такой логин уже занят") from exc
             row = self._db.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
@@ -141,12 +167,69 @@ class UserStore:
         assert user is not None
         return user
 
+    def pending_requests(self) -> list[dict]:
+        with self._lock:
+            return [dict(row) for row in self._db.execute(
+                "SELECT id, username, display_name, created_at FROM registration_requests ORDER BY created_at, id")]
+
+    def approve_request(self, request_id: int) -> User:
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            row = self._db.execute("SELECT * FROM registration_requests WHERE id=?", (request_id,)).fetchone()
+            if row is None:
+                raise AuthError("Заявка уже рассмотрена или не найдена")
+            try:
+                cur = self._db.execute(
+                    "INSERT INTO users (username, display_name, password_hash, is_admin, created_at)"
+                    " VALUES (?, ?, ?, 0, ?)",
+                    (row["username"], row["display_name"], row["password_hash"], _now()))
+            except sqlite3.IntegrityError as exc:
+                raise AuthError("Логин уже занят") from exc
+            self._db.execute("DELETE FROM registration_requests WHERE id=?", (request_id,))
+            return self._row_user(self._db.execute("SELECT * FROM users WHERE id=?", (cur.lastrowid,)).fetchone())
+
+    def reject_request(self, request_id: int) -> None:
+        with self._lock, self._db:
+            if not self._db.execute("DELETE FROM registration_requests WHERE id=?", (request_id,)).rowcount:
+                raise AuthError("Заявка уже рассмотрена или не найдена")
+
+    def list_users(self) -> list[dict]:
+        with self._lock:
+            return [user.public() for row in self._db.execute("SELECT * FROM users ORDER BY created_at, id")
+                    if (user := self._row_user(row))]
+
+    def set_admin(self, user_id: int, is_admin: bool) -> User:
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            user = self._row_user(self._db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
+            if user is None:
+                raise AuthError("Пользователь не найден")
+            if user.is_admin and not user.disabled and not is_admin and self._db.execute(
+                "SELECT COUNT(*) FROM users WHERE is_admin=1 AND disabled=0").fetchone()[0] <= 1:
+                raise AuthError("Нельзя снять права с последнего активного администратора")
+            self._db.execute("UPDATE users SET is_admin=? WHERE id=?", (int(is_admin), user_id))
+            return self._row_user(self._db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
+
+    def set_disabled(self, user_id: int, disabled: bool) -> User:
+        with self._lock, self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            user = self._row_user(self._db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
+            if user is None:
+                raise AuthError("Пользователь не найден")
+            if user.is_admin and disabled and not user.disabled and self._db.execute(
+                "SELECT COUNT(*) FROM users WHERE is_admin=1 AND disabled=0").fetchone()[0] <= 1:
+                raise AuthError("Нельзя заблокировать последнего активного администратора")
+            self._db.execute("UPDATE users SET disabled=? WHERE id=?", (int(disabled), user_id))
+            if disabled:
+                self._db.execute("DELETE FROM tokens WHERE user_id=?", (user_id,))
+            return self._row_user(self._db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone())
+
     def authenticate(self, username: str, password: str) -> User | None:
         with self._lock:
             row = self._db.execute(
                 "SELECT * FROM users WHERE username = ?", (username.strip(),)
             ).fetchone()
-        if row is None:
+        if row is None or row["disabled"]:
             hash_password(password)  # выровнять время ответа
             return None
         if not verify_password(password, row["password_hash"]):
@@ -196,12 +279,12 @@ class UserStore:
                 "SELECT u.* FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?",
                 (th,),
             ).fetchone()
-            if row is not None:
+            if row is not None and not row["disabled"]:
                 with self._db:
                     self._db.execute(
                         "UPDATE tokens SET last_used_at = ? WHERE token_hash = ?", (_now(), th)
                     )
-        return self._row_user(row)
+        return self._row_user(row) if row is not None and not row["disabled"] else None
 
     def revoke(self, token: str) -> None:
         with self._lock, self._db:
