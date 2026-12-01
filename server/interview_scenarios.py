@@ -116,7 +116,7 @@ def build_scenario(services, ctx, profession: dict, goal: dict,
                    include_practice: bool = False, format: str = "full",
                    sections: list[str] | None = None, feedback_mode: str = "training",
                    focus_topics: list[str] | None = None, strict_focus: bool = False,
-                   question_client_factory=None,
+                   exclude_questions: list[str] | None = None, question_client_factory=None,
                    company_profile: dict | None = None) -> dict:
     relevant = relevant_vacancies(goal, vacancies)
     signal = salary_signal(goal, relevant)
@@ -138,24 +138,35 @@ def build_scenario(services, ctx, profession: dict, goal: dict,
     if not theory and len(bank_technical) < 3:
         theory = _ai_questions(services, ctx, profession, goal, relevant, question_client_factory)
     rng = random.SystemRandom()
+    used = {question.casefold().strip() for question in (exclude_questions or [])}
     rng.shuffle(bank_hr)
     rng.shuffle(bank_technical)
-    selected_bank = [] if format == "weak_topics" and focused_theory else bank_technical[:2] if theory else bank_technical[:5]
+    bank_technical.sort(key=lambda item: item["question"].casefold().strip() in used)
     count = 5 if goal["grade"] in ("Senior", "Lead") else 3
-    selected_bank = selected_bank[:count]
+    bank_limit = 0 if format == "weak_topics" and focused_theory else 2 if theory else count
+    fresh_bank = [item for item in bank_technical if item["question"].casefold().strip() not in used]
+    selected_bank = fresh_bank[:bank_limit]
+    if len(selected_bank) + len(theory) < count:
+        old_bank = [item for item in bank_technical if item["question"].casefold().strip() in used]
+        selected_bank.extend(old_bank[:min(bank_limit - len(selected_bank),
+                                           count - len(selected_bank) - len(theory))])
     hr_count = 0 if format == "weak_topics" and "HR" not in (focus_topics or []) else 2 - min(1, len(bank_hr))
     hr = rng.sample(HR_QUESTIONS, hr_count)
     topics = {}
     for card in theory:
         topics.setdefault(card.topic or "Разное", []).append(card)
+    for cards in topics.values():
+        rng.shuffle(cards)
+        cards.sort(key=lambda card: card.question.casefold().strip() in used)
     topic_names = list(topics)
     rng.shuffle(topic_names)
     selected = []
     while len(selected) < count - len(selected_bank) and any(topics.values()):
-        for topic in topic_names:
+        available = [topic for topic in topic_names if topics[topic]]
+        fresh = [topic for topic in available if topics[topic][0].question.casefold().strip() not in used]
+        for topic in fresh or available:
             if topics[topic] and len(selected) < count - len(selected_bank):
-                selected.append(rng.choice(topics[topic]))
-                topics[topic].remove(selected[-1])
+                selected.append(topics[topic].pop(0))
     questions = [{"kind": "hr", "topic": "HR", "card": asdict(Card(question=q, reference=ref, topic="HR"))}
                  for q, ref in hr]
     if bank_hr and (format != "weak_topics" or "HR" in (focus_topics or [])):

@@ -588,10 +588,14 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
             raise HTTPException(404, "Профессия не найдена")
         company_profile = next((item for item in store.companies()
                                 if item["name"].casefold() == (goal.get("target_company") or "").casefold()), None)
+        completed_sessions = [item for item in store.sessions(ctx.user.id, limit=1000)
+                              if item["goal_id"] == body.goal_id and item["status"] == "completed"]
+        previous = next((item for item in completed_sessions if item.get("format") in ("full", "express")),
+                        completed_sessions[0] if completed_sessions else None)
+        excluded = [item["card"]["question"] for item in previous["questions"]] if previous else []
         focus_topics = []
         if body.format == "weak_topics":
-            completed = next((item for item in store.sessions(ctx.user.id, limit=1000)
-                              if item["goal_id"] == body.goal_id and item["status"] == "completed"), None)
+            completed = completed_sessions[0] if completed_sessions else None
             if completed is None:
                 raise HTTPException(422, "Сначала завершите обычное собеседование для этой цели")
             report = completed.get("report") or {}
@@ -610,6 +614,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
                                       sections=body.sections or (["hr"] if focus_topics == ["HR"] else []),
                                       feedback_mode=body.feedback_mode, focus_topics=focus_topics,
                                       strict_focus=bool(body.focus_topic.strip()),
+                                      exclude_questions=excluded,
                                       question_client_factory=lambda: role_client(ctx, "scenario_provider"),
                                       company_profile=company_profile)
         except ValueError as exc:

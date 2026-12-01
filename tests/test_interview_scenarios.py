@@ -126,6 +126,25 @@ class InterviewScenarioTest(unittest.TestCase):
             build_scenario(SimpleNamespace(root=ROOT), None, profession, goal, [],
                            format="weak_topics", focus_topics=["Отсутствующая тема"], strict_focus=True)
 
+    def test_retake_prefers_unseen_questions_and_reuses_when_needed(self):
+        profession = {"id": "track:python", "title": "Python-разработчик", "track_id": "python"}
+        goal = {"grade": "Junior", "region": "", "currency": "RUR", "desired_salary": None,
+                "target_company": ""}
+        cards = [Card(question=f"Вопрос по теме {index}", reference="Эталонный ответ", topic="Тема")
+                 for index in range(4)]
+        with patch("server.interview_scenarios._track_cards", return_value=(cards, [])):
+            fresh = build_scenario(SimpleNamespace(root=ROOT), None, profession, goal, [],
+                                   format="weak_topics", focus_topics=["Тема"], strict_focus=True,
+                                   exclude_questions=[cards[0].question])
+        self.assertEqual(len(fresh["questions"]), 3)
+        self.assertNotIn(cards[0].question, [item["card"]["question"] for item in fresh["questions"]])
+        with patch("server.interview_scenarios._track_cards", return_value=(cards[:3], [])):
+            fallback = build_scenario(SimpleNamespace(root=ROOT), None, profession, goal, [],
+                                      format="weak_topics", focus_topics=["Тема"], strict_focus=True,
+                                      exclude_questions=[cards[0].question])
+        self.assertEqual(len(fallback["questions"]), 3)
+        self.assertIn(cards[0].question, [item["card"]["question"] for item in fallback["questions"]])
+
     def test_company_stages_are_shown_only_when_profile_contains_source_data(self):
         profession = {"id": "track:python", "title": "Python-разработчик", "track_id": "python"}
         goal = {"grade": "Junior", "region": "", "currency": "RUR", "desired_salary": None,
