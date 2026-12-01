@@ -4,6 +4,7 @@ from __future__ import annotations
 import secrets
 from datetime import date, datetime, timedelta, timezone
 
+from server.kb_sources import sources_for_deck
 from server.syllabus import get_syllabus
 
 
@@ -42,7 +43,8 @@ def build_plan(services, session: dict, profession: dict, *, days: int,
         raise ValueError("Дата собеседования должна оставлять время на весь выбранный план")
 
     def add_task(kind: str, title: str, topic: str, estimate: int, earliest: int,
-                 *, lesson: str | None = None, deck_id: str | None = None) -> None:
+                 *, lesson: str | None = None, deck_id: str | None = None,
+                 materials: list[dict] | None = None, videos: list[dict] | None = None) -> None:
         candidates = list(range(min(days, earliest), days + 1))
         eligible = [day for day in candidates if usage[day] + estimate <= minutes_per_day]
         day = eligible[0] if eligible else min(candidates, key=lambda value: usage[value])
@@ -51,16 +53,39 @@ def build_plan(services, session: dict, profession: dict, *, days: int,
                       "date": (start_date + timedelta(days=day - 1)).isoformat(),
                       "kind": kind, "title": title, "topic": topic, "minutes": estimate,
                       "book_id": syllabus.id if syllabus and lesson else None,
-                      "lesson": lesson, "deck_id": deck_id, "done": False, "done_at": None})
+                      "lesson": lesson, "deck_id": deck_id, "materials": materials or [],
+                      "videos": videos or [], "done": False, "done_at": None})
 
     for index, gap in enumerate(gaps[:8]):
         topic = gap["name"]
         lesson = _match_lesson(topic, lessons)
         first_day = min(days, 1 + index * 2)
+        materials = []
+        knowledge = getattr(services, "knowledge", None)
+        if knowledge and profession.get("track_id"):
+            try:
+                sources = sources_for_deck("pro-" + profession["track_id"], profession["title"], profession["track_id"])
+                hits = knowledge.get_chunks(knowledge.fts_search(topic, sources, limit=3))
+                materials = [{"title": hit["title"], "url": hit["url"]} for hit in hits
+                             if str(hit.get("url") or "").startswith("https://")]
+            except Exception:  # noqa: BLE001 — local knowledge is optional
+                pass
+        videos = []
+        library = getattr(services, "videos", None)
+        if library and syllabus and lesson:
+            try:
+                for link in library.links(syllabus.key, lesson)["pin"][:3]:
+                    video = library.get(link["video"])
+                    if video:
+                        videos.append({"id": link["video"], "title": video["title"], "start": link["start"]})
+            except Exception:  # noqa: BLE001 — missing video metadata must not prevent a plan
+                pass
         if lesson:
-            add_task("lesson", f"Изучить урок «{lesson}»", topic, 25, first_day, lesson=lesson)
+            add_task("lesson", f"Изучить урок «{lesson}»", topic, 25, first_day,
+                     lesson=lesson, materials=materials, videos=videos)
         else:
-            add_task("review", f"Разобрать ответы по теме «{topic}»", topic, 20, first_day)
+            add_task("review", f"Разобрать ответы по теме «{topic}»", topic, 20, first_day,
+                     materials=materials)
         if deck_ids.get("qa"):
             add_task("cards", f"Повторить карточки: {topic}", topic, 15, min(days, first_day + 1),
                      lesson=lesson, deck_id=deck_ids["qa"])

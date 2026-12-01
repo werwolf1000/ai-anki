@@ -21,14 +21,24 @@ ROOT = Path(__file__).resolve().parent.parent
 class InterviewScenarioTest(unittest.TestCase):
     def test_plan_links_existing_lesson_and_decks(self):
         lesson = get_syllabus("pro_python").lesson_titles()[0]
-        services = SimpleNamespace(books=SimpleNamespace(deck_ids=lambda _sy: {"qa": "qa-id", "live": "live-id"}))
+        services = SimpleNamespace(
+            books=SimpleNamespace(deck_ids=lambda _sy: {"qa": "qa-id", "live": "live-id"}),
+            knowledge=SimpleNamespace(fts_search=lambda _query, _sources, limit: [7],
+                                      get_chunks=lambda _ids: [{"title": "Python docs", "url": "https://docs.python.org/3/"}]),
+            videos=SimpleNamespace(links=lambda _book, _lesson: {"pin": [{"video": "v1", "start": 12}]},
+                                   get=lambda _id: {"title": "Python lesson"}),
+        )
         session = {"status": "completed", "profession_title": "Python-разработчик", "goal_id": "goal-1",
                    "report": {"competencies": [{"name": lesson, "score": 40, "sample_size": 1}]}}
-        plan = build_plan(services, session, {"book_id": "pro_python"}, days=14, minutes_per_day=60)
+        plan = build_plan(services, session, {"book_id": "pro_python", "track_id": "python",
+                                              "title": "Python-разработчик"}, days=14, minutes_per_day=60)
         self.assertTrue(any(t["kind"] == "lesson" and t["lesson"] == lesson and t["book_id"] == "pro_python"
                             for t in plan["tasks"]))
         self.assertTrue(any(t["kind"] == "cards" and t["deck_id"] == "qa-id" for t in plan["tasks"]))
         self.assertTrue(any(t["kind"] == "practice" and t["deck_id"] == "live-id" for t in plan["tasks"]))
+        lesson_task = next(t for t in plan["tasks"] if t["kind"] == "lesson")
+        self.assertEqual(lesson_task["materials"][0]["title"], "Python docs")
+        self.assertEqual(lesson_task["videos"][0]["id"], "v1")
 
     def test_curated_question_bank_can_drive_custom_profession(self):
         bank = [{"grade": "Junior", "company_name": "", "section": "technical", "language": "",
@@ -40,6 +50,26 @@ class InterviewScenarioTest(unittest.TestCase):
                                    "desired_salary": None, "target_company": ""}, [], question_bank=bank)
         self.assertEqual(len(scenario["questions"]), 5)
         self.assertEqual(sum(q.get("source_kind") == "manual" for q in scenario["questions"]), 3)
+
+    def test_resume_is_not_copied_into_sessions_and_legacy_snapshots_are_cleaned(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "training.db"
+            store = InterviewTrainingStore(path, ROOT / "decks" / "tracks.json")
+            goal = store.add_goal(1, "track:python", {"grade": "Junior", "resume_text": "private resume"})
+            scenario = build_scenario(SimpleNamespace(root=ROOT), None,
+                                      store.get_profession(1, "track:python"), goal, [])
+            self.assertNotIn("resume_text", scenario["goal"])
+            scenario["goal"]["resume_text"] = "legacy private resume"
+            session = store.add_session(1, goal["id"], scenario)
+            store.db.execute("PRAGMA user_version = 7")
+            store.db.close()
+            reopened = InterviewTrainingStore(path, ROOT / "decks" / "tracks.json")
+            try:
+                self.assertNotIn("resume_text", reopened.session(1, session["id"])["goal"])
+                raw = reopened.db.execute("SELECT document FROM training_sessions WHERE id=?", (session["id"],)).fetchone()
+                self.assertNotIn("legacy private resume", raw["document"])
+            finally:
+                reopened.db.close()
 
     def test_salary_signal_requires_comparable_sample(self):
         goal = {"grade": "Junior", "currency": "RUR", "salary_gross": True, "desired_salary": 200000,

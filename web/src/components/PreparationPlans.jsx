@@ -51,7 +51,8 @@ export default function PreparationPlans({ initialPlan, navigate, onRetake }) {
         {current.tasks.filter((task) => task.day === day).map((task) => <div key={task.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-ink-900 p-4">
           <button className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${task.done ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-300" : "border-white/15 text-zinc-400"}`}
             onClick={() => setDone(task, !task.done)} disabled={busy} aria-label={`${task.done ? "Отменить выполнение" : "Отметить выполненным"}: ${task.title}`}>{task.done && <Check className="h-4 w-4" />}</button>
-          <div className="min-w-0 flex-1"><p className="text-sm font-medium">{task.title}</p><p className="text-xs text-zinc-500">{task.minutes} минут · {task.topic}</p></div>
+          <div className="min-w-0 flex-1"><p className="text-sm font-medium">{task.title}</p><p className="text-xs text-zinc-500">{task.minutes} минут · {task.topic}{task.videos?.length ? ` · видео: ${task.videos.length}` : ""}</p>
+            {task.materials?.length > 0 && <div className="mt-2 flex flex-wrap gap-2">{task.materials.map((material, index) => <a key={`${material.url}-${index}`} href={material.url} target="_blank" rel="noopener noreferrer" className="text-xs text-violet-300 hover:text-white">{material.title}</a>)}</div>}</div>
           {(task.book_id || task.deck_id || task.kind === "interview") && <button className="btn-ghost flex items-center gap-2" onClick={() => openResource(task)}>
             {task.kind === "lesson" ? <BookOpenText className="h-4 w-4" /> : task.kind === "interview" ? <Play className="h-4 w-4" /> : <Layers className="h-4 w-4" />}
             {task.kind === "interview" ? "Повторить собеседование" : "Открыть"}</button>}</div>)}</section>)}

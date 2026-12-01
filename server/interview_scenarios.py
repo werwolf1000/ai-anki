@@ -12,6 +12,10 @@ from app.ollama_client import _loads_llm_json
 from server.syllabus import get_syllabus
 
 
+SESSION_GOAL_FIELDS = ("position", "grade", "desired_salary", "currency", "salary_gross", "region",
+                       "target_company", "vacancy_id")
+
+
 HR_QUESTIONS = [
     ("Расскажите о проекте, в котором вы отвечали за результат. Что именно сделали и как измерили эффект?",
      "Оцени конкретный вклад кандидата, контекст, действия, результат и честное описание ограничений."),
@@ -164,8 +168,9 @@ def build_scenario(services, ctx, profession: dict, goal: dict,
         raise ValueError("Для этой профессии пока нет проверяемых технических вопросов.")
     for question in questions:
         question.update({"answer": None, "score": None, "feedback": None})
+    session_goal = {key: goal.get(key) for key in SESSION_GOAL_FIELDS}
     return {"version": 1, "profession_id": profession["id"], "profession_title": profession["title"],
-            "goal": goal, "market_sample_size": len(relevant), "salary_signal": signal,
+            "goal": session_goal, "market_sample_size": len(relevant), "salary_signal": signal,
             "source_urls": list(dict.fromkeys([v["url"] for v in relevant if v.get("url")]
                                                + [q["source_url"] for q in questions if q.get("source_url")]))[:10],
             "questions": questions, "index": 0, "status": "active", "report": None}
@@ -211,8 +216,7 @@ def public_session(session: dict) -> dict:
     return {"id": session["id"], "goal_id": session["goal_id"], "revision": session["revision"],
             "started_at": session["started_at"], "updated_at": session["updated_at"],
             "status": session["status"], "profession_title": session["profession_title"],
-            "goal": {key: goal.get(key) for key in ("position", "grade", "desired_salary", "currency", "salary_gross", "region",
-                                                  "target_company", "vacancy_id")},
+            "goal": {key: goal.get(key) for key in SESSION_GOAL_FIELDS},
             "market_sample_size": session["market_sample_size"], "salary_signal": session["salary_signal"],
             "source_urls": session["source_urls"], "index": index, "total": len(questions),
             "current_question": current,

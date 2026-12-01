@@ -8,6 +8,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+from server.interview_scenarios import SESSION_GOAL_FIELDS
 from server.syllabus import track_syllabus
 
 SEED_COMPANIES = ("Яндекс", "Ozon", "Т-Банк", "VK", "Avito")
@@ -157,7 +158,17 @@ class InterviewTrainingStore:
                                  json.dumps({"stages": [], "technologies": [], "locations": [],
                                              "source_url": "", "source_kind": "not_provided", "verified_at": None},
                                             ensure_ascii=False), utc_now(), utc_now()))
-            self.db.execute("PRAGMA user_version = 7")
+            # Older sessions copied the entire career goal, including the resume.
+            # Keep only fields used for reports and comparisons in persisted snapshots.
+            if self.db.execute("PRAGMA user_version").fetchone()[0] < 8:
+                for row in self.db.execute("SELECT id, document FROM training_sessions").fetchall():
+                    document = json.loads(row["document"])
+                    goal = document.get("goal")
+                    if isinstance(goal, dict) and set(goal) - set(SESSION_GOAL_FIELDS):
+                        document["goal"] = {key: goal.get(key) for key in SESSION_GOAL_FIELDS}
+                        self.db.execute("""UPDATE training_sessions SET document=?, revision=revision+1
+                            WHERE id=?""", (json.dumps(document, ensure_ascii=False), row["id"]))
+            self.db.execute("PRAGMA user_version = 8")
         self.sync_tracks(tracks_path)
 
     def sync_tracks(self, tracks_path: Path) -> None:
