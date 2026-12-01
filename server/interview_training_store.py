@@ -283,6 +283,26 @@ class InterviewTrainingStore:
                 (user_id, profession_id)).fetchall()
         return [json.loads(row["payload"]) for row in rows]
 
+    def vacancy(self, user_id: int, profession_id: str, external_id: str) -> dict | None:
+        with self.lock:
+            row = self.db.execute("""SELECT payload FROM market_vacancies WHERE user_id=?
+                AND profession_id=? AND source='hh' AND external_id=?""",
+                (user_id, profession_id, external_id)).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    def save_vacancy_analysis(self, user_id: int, profession_id: str, external_id: str,
+                              original: dict, analysis: dict) -> bool:
+        with self.lock, self.db:
+            current = self.vacancy(user_id, profession_id, external_id)
+            fields = ("description", "requirements", "responsibilities")
+            if current is None or any(current.get(key) != original.get(key) for key in fields):
+                return False
+            current["ai_analysis"] = analysis
+            cursor = self.db.execute("""UPDATE market_vacancies SET payload=? WHERE user_id=?
+                AND profession_id=? AND source='hh' AND external_id=?""",
+                (json.dumps(current, ensure_ascii=False), user_id, profession_id, external_id))
+        return cursor.rowcount == 1
+
     def last_refresh(self, user_id: int, profession_id: str) -> dict | None:
         with self.lock:
             row = self.db.execute("""SELECT * FROM market_refreshes WHERE user_id=? AND profession_id=?
@@ -327,6 +347,11 @@ class InterviewTrainingStore:
             if self.refresh_status(refresh_id) != "running":
                 return
             for vacancy in vacancies:
+                existing = self.vacancy(user_id, profession_id, vacancy["external_id"])
+                if existing and all(existing.get(key) == vacancy.get(key)
+                                    for key in ("description", "requirements", "responsibilities")):
+                    if existing.get("ai_analysis"):
+                        vacancy["ai_analysis"] = existing["ai_analysis"]
                 self.db.execute("""INSERT INTO market_vacancies VALUES (?,?,?,?,?,?,?)
                     ON CONFLICT(user_id, profession_id, source, external_id) DO UPDATE SET
                     payload=excluded.payload, fetched_at=excluded.fetched_at""",

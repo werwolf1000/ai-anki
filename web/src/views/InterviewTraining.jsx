@@ -32,6 +32,7 @@ export default function InterviewTraining({ navigate, user, config }) {
   const [market, setMarket] = useState(null);
   const [marketError, setMarketError] = useState("");
   const [marketBusy, setMarketBusy] = useState(false);
+  const [analyzingVacancyId, setAnalyzingVacancyId] = useState(null);
   const [marketProfession, setMarketProfession] = useState("");
   const [settings, setSettings] = useState(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
@@ -138,6 +139,14 @@ export default function InterviewTraining({ navigate, user, config }) {
     try { await api(`/api/interview-training/market/${activeMarketProfession}/refresh/${market.refresh.id}`, { method: "DELETE" });
       setMarket(await api(`/api/interview-training/market/${activeMarketProfession}`)); }
     catch (e) { setMarketError(e.message); }
+  }
+
+  async function analyzeVacancy(vacancy) {
+    setAnalyzingVacancyId(vacancy.external_id); setMarketError("");
+    try { await api(`/api/interview-training/market/${activeMarketProfession}/vacancies/${encodeURIComponent(vacancy.external_id)}/analyze`, { method: "POST" });
+      setMarket(await api(`/api/interview-training/market/${activeMarketProfession}`)); }
+    catch (e) { setMarketError(e.message); }
+    finally { setAnalyzingVacancyId(null); }
   }
 
   function openForm(profession = null) {
@@ -281,11 +290,18 @@ export default function InterviewTraining({ navigate, user, config }) {
           <p className="mt-1 text-xs text-zinc-500">Грейд определён по названию и опыту. Частота основана только на явно указанных ключевых навыках.</p>
           <div className="mt-3 grid gap-3 md:grid-cols-2">{market.summary.grade_skills.map((item) => <div key={item.grade} className="rounded-xl bg-white/5 p-3 text-sm"><b>{item.grade}</b> · {item.sample_size} вакансий
             <p className="mt-2 text-zinc-400">{item.skills.length ? item.skills.map((skill) => `${skill.name}: ${skill.count}`).join(" · ") : "Навыки не указаны"}</p></div>)}</div></section>}
+        {market.summary.analyzed_count > 0 && <section className="rounded-2xl border border-white/10 bg-ink-900 p-5"><h2 className="font-semibold">Требования из описаний · анализ ИИ</h2>
+          <p className="mt-1 text-xs text-zinc-500">Проанализировано {market.summary.analyzed_count} из {market.summary.vacancy_count} вакансий. Вывод модели проверяйте по оригиналу.</p>
+          <div className="mt-3 flex flex-wrap gap-2">{market.summary.analyzed_skills.map((skill) => <span key={skill.name} className="rounded-lg bg-white/5 px-2 py-1 text-xs">{skill.name} · {skill.count}</span>)}</div></section>}
         <section className="space-y-3"><h2 className="text-lg font-semibold">Вакансии</h2>{market.vacancies.length ? market.vacancies.map((vacancy) => <article key={`${vacancy.source}:${vacancy.external_id}`} className="rounded-xl border border-white/10 bg-ink-900 p-4">
           <div className="flex items-start justify-between gap-3"><div><h3 className="font-semibold">{vacancy.title}</h3><p className="mt-1 text-sm text-zinc-400">{vacancy.employer} · {vacancy.region} · {vacancy.experience || "опыт не указан"}</p></div>
             {vacancy.url && <a href={vacancy.url} target="_blank" rel="noopener noreferrer" className="text-violet-300" aria-label={`Открыть вакансию ${vacancy.title}`}><ExternalLink className="h-4 w-4" /></a>}</div>
           <p className="mt-2 text-sm text-zinc-400">{vacancy.salary_from != null || vacancy.salary_to != null ? `${vacancy.salary_from?.toLocaleString("ru-RU") || "—"}–${vacancy.salary_to?.toLocaleString("ru-RU") || "—"} ${vacancy.currency || ""} ${vacancy.gross == null ? "" : vacancy.gross ? "до налога" : "после налога"}` : "Зарплата не указана"}</p>
           {vacancy.skills?.length > 0 && <p className="mt-2 text-xs text-zinc-500">{vacancy.skills.join(" · ")}</p>}
+          {(vacancy.description || vacancy.requirements || vacancy.responsibilities) && <button className="btn-ghost mt-3 text-xs" disabled={!!analyzingVacancyId} onClick={() => analyzeVacancy(vacancy)}>
+            {analyzingVacancyId === vacancy.external_id ? "Анализируем…" : vacancy.ai_analysis ? "Повторить анализ ИИ" : "Анализировать описание"}</button>}
+          {vacancy.ai_analysis && <div className="mt-3 rounded-xl border border-violet-400/15 bg-violet-400/5 p-3 text-sm"><b>Вывод ИИ по описанию</b>
+            {[["Навыки", vacancy.ai_analysis.skills], ["Требования", vacancy.ai_analysis.requirements], ["Задачи", vacancy.ai_analysis.responsibilities], ["Неясно", vacancy.ai_analysis.uncertainties]].map(([label, items]) => items?.length > 0 && <p key={label} className="mt-2 text-zinc-300">{label}: {items.join(" · ")}</p>)}</div>}
         </article>) : <p className="text-sm text-zinc-500">Здесь появятся вакансии после обновления.</p>}</section>
       </>}
     </div> : <div className="space-y-5">

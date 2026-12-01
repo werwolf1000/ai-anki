@@ -215,6 +215,8 @@ def market_summary(vacancies: list[dict]) -> dict:
     regions = Counter()
     experience = Counter()
     grade_skills: dict[str, Counter] = defaultdict(Counter)
+    analyzed_skills = Counter()
+    analyzed_count = 0
     for vacancy in vacancies:
         companies[vacancy.get("employer") or "Не указана"] += 1
         regions[vacancy.get("region") or "Не указан"] += 1
@@ -225,6 +227,10 @@ def market_summary(vacancies: list[dict]) -> dict:
         skills.update(explicit_skills)
         if vacancy.get("grade"):
             grade_skills[vacancy["grade"]].update(explicit_skills)
+        analysis = vacancy.get("ai_analysis")
+        if isinstance(analysis, dict):
+            analyzed_count += 1
+            analyzed_skills.update(set(analysis.get("skills") or []))
         lower, upper = vacancy.get("salary_from"), vacancy.get("salary_to")
         if lower is not None and upper is not None and lower <= upper and vacancy.get("currency") and vacancy.get("gross") is not None:
             key = (vacancy["currency"], vacancy.get("region") or "", vacancy["gross"])
@@ -258,6 +264,8 @@ def market_summary(vacancies: list[dict]) -> dict:
             "grade_skills": [{"grade": grade, "sample_size": grades[grade],
                               "skills": [{"name": name, "count": count} for name, count in counter.most_common(5)]}
                              for grade, counter in grade_skills.items()],
+            "analyzed_count": analyzed_count,
+            "analyzed_skills": [{"name": name, "count": count} for name, count in analyzed_skills.most_common(20)],
             "salary_groups": sorted(salaries, key=lambda item: -item["sample_size"]),
             "grade_salary_groups": sorted(grade_salaries, key=lambda item: -item["sample_size"]),
             "salary_method": "Медиана и процентили рассчитаны по середине вилки с двумя границами; группы разделены по валюте, региону и налоговому режиму.",

@@ -1,9 +1,15 @@
 """HeadHunter adapter tests use explicit fake API responses, never live vacancies."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from server.interview_training_store import InterviewTrainingStore
+from server.interview_training import build_router
 from server.job_market import HeadHunterSource, VacancyRefreshCancelled, VacancySourceError, market_summary
 
 
@@ -119,6 +125,55 @@ class JobMarketTest(unittest.TestCase):
                 self.assertEqual(store.vacancies(1, "track:python")[0]["title"], "New title")
                 self.assertEqual(store.vacancies(2, "track:python"), [])
                 self.assertEqual(store.db.execute("SELECT first_seen_at FROM market_vacancies").fetchone()[0], before)
+            finally:
+                store.db.close()
+
+    def test_ai_analysis_is_private_and_invalidated_when_description_changes(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp)
+            tracks = path / "tracks.json"
+            tracks.write_text('{"tracks": [{"id":"python","title":"Python-разработчик","decks":[]}]}', encoding="utf-8")
+            store = InterviewTrainingStore(path / "training.db", tracks)
+            vacancy = {"source": "hh", "external_id": "123", "title": "Developer",
+                       "description": "Требуется Python и знание SQL для разработки сервиса", "skills": []}
+            try:
+                refresh = store.begin_refresh(1, "track:python", "hh")
+                store.complete_refresh(refresh, 1, "track:python", [vacancy], 1)
+                analysis = {"skills": ["Python"], "requirements": ["Знание SQL"], "generated_by_ai": True}
+                self.assertFalse(store.save_vacancy_analysis(2, "track:python", "123", vacancy, analysis))
+                self.assertTrue(store.save_vacancy_analysis(1, "track:python", "123", vacancy, analysis))
+                self.assertEqual(market_summary(store.vacancies(1, "track:python"))["analyzed_count"], 1)
+                same = store.begin_refresh(1, "track:python", "hh")
+                store.complete_refresh(same, 1, "track:python", [dict(vacancy)], 1)
+                self.assertIn("ai_analysis", store.vacancy(1, "track:python", "123"))
+                changed = store.begin_refresh(1, "track:python", "hh")
+                store.complete_refresh(changed, 1, "track:python", [dict(vacancy, description="Новые требования")], 1)
+                self.assertNotIn("ai_analysis", store.vacancy(1, "track:python", "123"))
+            finally:
+                store.db.close()
+
+    def test_description_analysis_endpoint_requires_ownership(self):
+        root = Path(__file__).resolve().parent.parent
+        with TemporaryDirectory() as temp:
+            path = Path(temp)
+            store = InterviewTrainingStore(path / "training.db", root / "decks" / "tracks.json")
+            refresh = store.begin_refresh(1, "track:python", "hh")
+            store.complete_refresh(refresh, 1, "track:python", [{"source": "hh", "external_id": "42",
+                "title": "Python Developer", "description": "Требуется уверенное знание Python и опыт работы с SQL.",
+                "requirements": "Python, SQL", "responsibilities": "Разработка сервиса"}], 1)
+            current = SimpleNamespace(user=SimpleNamespace(id=2, is_admin=False))
+            model = SimpleNamespace(chat=lambda _messages: '{"skills":["Python"],"requirements":["Знание SQL"]}')
+            services = SimpleNamespace(root=root, data_dir=path, check_client=lambda _ctx: model)
+            app = FastAPI()
+            with patch("server.interview_training.InterviewTrainingStore", return_value=store):
+                app.include_router(build_router(services, lambda: current))
+            try:
+                client = TestClient(app)
+                url = "/api/interview-training/market/track:python/vacancies/42/analyze"
+                self.assertEqual(client.post(url).status_code, 404)
+                current.user.id = 1
+                self.assertEqual(client.post(url).status_code, 200)
+                self.assertEqual(store.vacancy(1, "track:python", "42")["ai_analysis"]["skills"], ["Python"])
             finally:
                 store.db.close()
 
