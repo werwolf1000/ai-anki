@@ -79,6 +79,12 @@ class InterviewTrainingStore:
                     refresh_hours INTEGER NOT NULL,
                     max_vacancies INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS interview_ai_settings (
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    scenario_provider TEXT NOT NULL DEFAULT '',
+                    evaluation_provider TEXT NOT NULL DEFAULT '',
+                    market_provider TEXT NOT NULL DEFAULT ''
+                );
                 CREATE TABLE IF NOT EXISTS career_goals (
                     id TEXT PRIMARY KEY,
                     user_id INTEGER NOT NULL,
@@ -157,6 +163,7 @@ class InterviewTrainingStore:
             if "target_count" not in refresh_columns:
                 self.db.execute("ALTER TABLE market_refreshes ADD COLUMN target_count INTEGER NOT NULL DEFAULT 0")
             self.db.execute("""INSERT OR IGNORE INTO interview_market_settings VALUES (1, 1, 24, 40)""")
+            self.db.execute("""INSERT OR IGNORE INTO interview_ai_settings(id) VALUES (1)""")
             self.db.execute("""UPDATE market_refreshes SET status='failed', finished_at=?,
                 error='Обновление прервано перезапуском сервера' WHERE status='running'""", (utc_now(),))
             for name in SEED_COMPANIES:
@@ -175,7 +182,7 @@ class InterviewTrainingStore:
                         document["goal"] = {key: goal.get(key) for key in SESSION_GOAL_FIELDS}
                         self.db.execute("""UPDATE training_sessions SET document=?, revision=revision+1
                             WHERE id=?""", (json.dumps(document, ensure_ascii=False), row["id"]))
-            self.db.execute("PRAGMA user_version = 9")
+            self.db.execute("PRAGMA user_version = 10")
         self.sync_tracks(tracks_path)
 
     def sync_tracks(self, tracks_path: Path) -> None:
@@ -378,6 +385,19 @@ class InterviewTrainingStore:
             self.db.execute("""UPDATE interview_market_settings SET enabled=?, refresh_hours=?,
                 max_vacancies=? WHERE id=1""", (int(enabled), refresh_hours, max_vacancies))
         return self.market_settings()
+
+    def ai_settings(self) -> dict:
+        with self.lock:
+            row = self.db.execute("SELECT * FROM interview_ai_settings WHERE id=1").fetchone()
+        return {key: row[key] for key in ("scenario_provider", "evaluation_provider", "market_provider")}
+
+    def save_ai_settings(self, *, scenario_provider: str, evaluation_provider: str,
+                         market_provider: str) -> dict:
+        with self.lock, self.db:
+            self.db.execute("""UPDATE interview_ai_settings SET scenario_provider=?,
+                evaluation_provider=?, market_provider=? WHERE id=1""",
+                (scenario_provider, evaluation_provider, market_provider))
+        return self.ai_settings()
 
     @staticmethod
     def _goal(row: sqlite3.Row) -> dict:

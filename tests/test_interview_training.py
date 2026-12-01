@@ -63,6 +63,7 @@ class InterviewTrainingStoreTest(unittest.TestCase):
 
         app = FastAPI()
         fake_services = SimpleNamespace(data_dir=Path(self.temp.name), root=Path(self.temp.name),
+                                        config={"model": "test"}, bridge=None,
                                         check_client=lambda _ctx: SimpleNamespace(chat=lambda _messages:
                                             '{"summary":"Опыт Python подтверждён только текстом резюме",'
                                             '"skills":["Python"],"questions_to_verify":["Как тестировали SQL?"]}'))
@@ -106,6 +107,7 @@ class InterviewTrainingStoreTest(unittest.TestCase):
             "profession_id": "track:python", "question": "Как устроено тестирование кода?",
             "reference": "Нужно проверить основную и граничную ветви.", "shared": True}).status_code, 403)
         self.assertEqual(client.get("/api/interview-training/settings").status_code, 403)
+        self.assertEqual(client.get("/api/interview-training/ai-settings").status_code, 403)
         current.user.is_admin = True
         companies = client.get("/api/interview-training/companies").json()["companies"]
         self.assertEqual(len(companies), 5)
@@ -121,6 +123,12 @@ class InterviewTrainingStoreTest(unittest.TestCase):
             "enabled": False, "refresh_hours": 12, "max_vacancies": 15})
         self.assertEqual(saved.status_code, 200)
         self.assertEqual(saved.json()["settings"]["max_vacancies"], 15)
+        self.assertEqual(client.put("/api/interview-training/ai-settings", json={
+            "scenario_provider": "unknown"}).status_code, 422)
+        ai_saved = client.put("/api/interview-training/ai-settings", json={
+            "scenario_provider": "ollama", "evaluation_provider": "", "market_provider": "ollama"})
+        self.assertEqual(ai_saved.status_code, 200)
+        self.assertEqual(client.get("/api/interview-training/ai-settings").json()["settings"]["market_provider"], "ollama")
         market = client.get("/api/interview-training/market/track:python")
         self.assertEqual(market.status_code, 200)
         self.assertEqual(market.json()["summary"]["vacancy_count"], 0)
@@ -144,7 +152,7 @@ class InterviewTrainingStoreTest(unittest.TestCase):
         self.addCleanup(migrated.db.close)
         self.assertEqual(migrated.get_profession(3, "custom:old")["title"], "Старая профессия")
         self.assertEqual(migrated.market_settings()["refresh_hours"], 24)
-        self.assertEqual(migrated.db.execute("PRAGMA user_version").fetchone()[0], 9)
+        self.assertEqual(migrated.db.execute("PRAGMA user_version").fetchone()[0], 10)
 
 
 if __name__ == "__main__":
