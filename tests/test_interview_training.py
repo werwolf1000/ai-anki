@@ -1,0 +1,78 @@
+"""Migration and ownership checks for employment interview training."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from server.interview_training import build_router
+from server.interview_training_store import InterviewTrainingStore
+
+
+class InterviewTrainingStoreTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.db_path = Path(self.temp.name) / "interview_training.db"
+        self.tracks_path = Path(self.temp.name) / "tracks.json"
+        self.tracks_path.write_text(json.dumps({"tracks": [
+            {"id": "python", "title": "Python-разработчик", "decks": ["pro-python.json"]},
+            {"id": "go", "title": "Go-разработчик", "decks": []},
+        ]}), encoding="utf-8")
+        self.store = InterviewTrainingStore(self.db_path, self.tracks_path)
+        self.addCleanup(self.store.db.close)
+
+    def test_seed_and_user_overrides_survive_reopening(self):
+        builtins = self.store.list_professions(1)
+        self.assertEqual(len(builtins), 2)
+        python = self.store.get_profession(1, "track:python")
+        self.assertEqual(python["book_id"], "pro_python")
+        details = {key: python[key] for key in (
+            "alternate_titles", "search_queries", "excluded_words", "specializations", "region",
+            "grades", "sources")}
+        details["search_queries"] = ["Python backend"]
+        self.store.update_profession(1, "track:python", python["title"], details)
+        self.assertEqual(self.store.get_profession(1, "track:python")["search_queries"], ["Python backend"])
+        self.assertEqual(self.store.get_profession(2, "track:python")["search_queries"], ["Python-разработчик"])
+        self.store.db.close()
+        reopened = InterviewTrainingStore(self.db_path, self.tracks_path)
+        self.addCleanup(reopened.db.close)
+        self.assertEqual(reopened.get_profession(1, "track:python")["search_queries"], ["Python backend"])
+
+    def test_custom_profession_is_private_and_removable(self):
+        created = self.store.add_profession(1, "Аналитик", {"search_queries": ["аналитик данных"]})
+        self.assertTrue(created["custom"])
+        self.assertIsNone(self.store.get_profession(2, created["id"]))
+        self.assertIsNone(self.store.update_profession(2, created["id"], "Чужая", {}))
+        self.assertFalse(self.store.delete_profession(2, created["id"]))
+        self.assertTrue(self.store.delete_profession(1, created["id"]))
+        self.assertIsNone(self.store.get_profession(1, created["id"]))
+        self.assertFalse(self.store.delete_profession(1, "track:python"))
+
+    def test_api_enforces_ownership(self):
+        current = SimpleNamespace(user=SimpleNamespace(id=1))
+
+        def current_ctx():
+            return current
+
+        app = FastAPI()
+        with patch("server.interview_training.InterviewTrainingStore", return_value=self.store):
+            app.include_router(build_router(
+                SimpleNamespace(data_dir=Path(self.temp.name), root=Path(self.temp.name)), current_ctx))
+        client = TestClient(app)
+        created = client.post("/api/interview-training/professions", json={"title": "Аналитик"})
+        self.assertEqual(created.status_code, 201)
+        profession_id = created.json()["profession"]["id"]
+        current.user.id = 2
+        self.assertEqual(client.get(f"/api/interview-training/professions").status_code, 200)
+        self.assertEqual(client.put(f"/api/interview-training/professions/{profession_id}",
+                                    json={"title": "Чужая"}).status_code, 404)
+        self.assertEqual(client.delete(f"/api/interview-training/professions/{profession_id}").status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

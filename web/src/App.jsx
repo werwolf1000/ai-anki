@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { BookOpenText, Briefcase, FolderCode, LayoutDashboard, Layers, LogOut, Settings as SettingsIcon, UsersRound } from "lucide-react";
+import { BookOpenText, Briefcase, FolderCode, LayoutDashboard, Layers, LogOut, MessagesSquare, Settings as SettingsIcon, UsersRound } from "lucide-react";
 import { api, getServer, getToken, setToken, setUnauthorizedHandler } from "./lib/api";
 import { desktop, isDesktop } from "./lib/desktop";
 import { readRoute, writeRoute } from "./lib/route";
@@ -18,10 +18,12 @@ import Interview from "./views/Interview";
 import Verify from "./views/Verify";
 import Practice from "./views/Practice";
 import AdminUsers from "./views/AdminUsers";
+import InterviewTraining from "./views/InterviewTraining";
 
 const NAV = [
   { id: "dashboard", label: "Обзор", icon: LayoutDashboard },
   { id: "tracks", label: "Профессии", icon: Briefcase },
+  { id: "interview-training", label: "Собеседования", icon: MessagesSquare },
   { id: "practice", label: "Проекты", icon: FolderCode },
   { id: "decks", label: "Колоды", icon: Layers },
   { id: "textbook", label: "Учебник", icon: BookOpenText },
@@ -62,7 +64,7 @@ function Root() {
   const exiting = useRef(false); // вышли из занятия — ждём history.back(), сессию не восстанавливать
 
   const navItems = user?.is_admin ? [...NAV, ADMIN_NAV] : NAV;
-  const VIEWS = ["dashboard", "tracks", "practice", "decks", "textbook", "settings", "study"];
+  const VIEWS = ["dashboard", "tracks", "interview-training", "practice", "decks", "textbook", "settings", "study"];
   const view = route.view === "users" && user?.is_admin ? "users"
     : VIEWS.includes(route.view) ? (route.view === "study" ? "decks" : route.view) : "dashboard";
 
@@ -299,6 +301,7 @@ function Root() {
                     )}
                     {view === "decks" && <Decks decks={decks} reload={loadDecks} onStart={startStudy} onRead={openTextbook} route={route} navigate={navigate} />}
                     {view === "practice" && <Practice route={route} navigate={navigate} userId={user.id} config={config} />}
+                    {view === "interview-training" && <InterviewTraining navigate={navigate} />}
                     {view === "textbook" && (
                       <Textbook user={user} decks={decks} reloadDecks={loadDecks} onStart={startStudy} route={route} navigate={navigate} />
                     )}
