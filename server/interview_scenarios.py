@@ -172,7 +172,8 @@ def build_scenario(services, ctx, profession: dict, goal: dict,
         questions.append({"kind": "practice", "topic": "Live Coding", "card": asdict(Card(
             question=item["question"], reference=item["reference"], topic="Live Coding",
             language=item["language"], card_type="live_code")),
-            "source_kind": item["source_kind"], "source_url": item["source_url"]})
+            "source_kind": item["source_kind"], "source_url": item["source_url"],
+            "checks": item.get("checks", "")})
     elif practical and (include_practice or signal["above_market"]):
         card = rng.choice(practical)
         questions.append({"kind": "practice", "topic": card.topic or "Live Coding", "card": asdict(card)})
@@ -231,7 +232,8 @@ def build_report(document: dict) -> dict:
                            "reference": q["card"]["reference"], "answer": q["answer"],
                            "raw_transcript": q.get("raw_transcript"),
                            "score": q["score"], "feedback": q["feedback"],
-                           "run": q.get("run"), "source_kind": q.get("source_kind", "anki_deck"),
+                           "run": q.get("run"), "has_checks": bool(q.get("checks")),
+                           "source_kind": q.get("source_kind", "anki_deck"),
                            "source_url": q.get("source_url", "")} for q in questions],
             "salary_signal": document["salary_signal"], "market_sample_size": document["market_sample_size"],
             "note": "Это учебная оценка ответов, не решение работодателя и не сертификационный экзамен."}
@@ -247,6 +249,7 @@ def public_session(session: dict) -> dict:
         current = {"kind": question["kind"], "topic": question["topic"],
                    "question": card.display_text(), "language": card.language,
                    "needs_code": card.needs_code_editor, "index": index + 1,
+                   "has_checks": bool(question.get("checks")),
                    "started_at": session["started_at"] if index == 0 else session["updated_at"],
                    "source_kind": question.get("source_kind", "anki_deck"),
                    "source_url": question.get("source_url", "")}

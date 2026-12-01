@@ -140,6 +140,7 @@ class InterviewTrainingStore:
                     source_kind TEXT NOT NULL,
                     source_url TEXT NOT NULL,
                     license TEXT NOT NULL,
+                    checks TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -162,6 +163,9 @@ class InterviewTrainingStore:
                 self.db.execute("ALTER TABLE market_refreshes ADD COLUMN processed_count INTEGER NOT NULL DEFAULT 0")
             if "target_count" not in refresh_columns:
                 self.db.execute("ALTER TABLE market_refreshes ADD COLUMN target_count INTEGER NOT NULL DEFAULT 0")
+            question_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(interview_questions)")}
+            if "checks" not in question_columns:
+                self.db.execute("ALTER TABLE interview_questions ADD COLUMN checks TEXT NOT NULL DEFAULT ''")
             self.db.execute("""INSERT OR IGNORE INTO interview_market_settings VALUES (1, 1, 24, 40)""")
             self.db.execute("""INSERT OR IGNORE INTO interview_ai_settings(id) VALUES (1)""")
             self.db.execute("""UPDATE market_refreshes SET status='failed', finished_at=?,
@@ -182,7 +186,7 @@ class InterviewTrainingStore:
                         document["goal"] = {key: goal.get(key) for key in SESSION_GOAL_FIELDS}
                         self.db.execute("""UPDATE training_sessions SET document=?, revision=revision+1
                             WHERE id=?""", (json.dumps(document, ensure_ascii=False), row["id"]))
-            self.db.execute("PRAGMA user_version = 10")
+            self.db.execute("PRAGMA user_version = 11")
         self.sync_tracks(tracks_path)
 
     def sync_tracks(self, tracks_path: Path) -> None:
@@ -564,10 +568,16 @@ class InterviewTrainingStore:
         return cursor.rowcount == 1
 
     @staticmethod
-    def _question(row: sqlite3.Row) -> dict:
-        return dict(row) | {"shared": row["owner_id"] is None}
+    def _question(row: sqlite3.Row, include_checks: bool = False) -> dict:
+        result = dict(row) | {"shared": row["owner_id"] is None}
+        if not include_checks:
+            result.pop("checks", None)
+            if row["owner_id"] is None:
+                result["reference"] = None
+        return result
 
-    def questions(self, user_id: int, profession_id: str | None = None) -> list[dict]:
+    def questions(self, user_id: int, profession_id: str | None = None,
+                  *, include_checks: bool = False, is_admin: bool = False) -> list[dict]:
         query = "SELECT * FROM interview_questions WHERE (owner_id IS NULL OR owner_id=?)"
         args: list = [user_id]
         if profession_id:
@@ -575,21 +585,24 @@ class InterviewTrainingStore:
             args.append(profession_id)
         with self.lock:
             rows = self.db.execute(query + " ORDER BY created_at DESC LIMIT 500", args).fetchall()
-        return [self._question(row) for row in rows]
+        return [self._question(row, include_checks or row["owner_id"] == user_id or
+                               (is_admin and row["owner_id"] is None)) for row in rows]
 
-    def question(self, user_id: int, question_id: str) -> dict | None:
+    def question(self, user_id: int, question_id: str, *, is_admin: bool = False) -> dict | None:
         with self.lock:
             row = self.db.execute("""SELECT * FROM interview_questions WHERE id=?
                 AND (owner_id IS NULL OR owner_id=?)""", (question_id, user_id)).fetchone()
-        return self._question(row) if row else None
+        return self._question(row, row["owner_id"] == user_id or is_admin) if row else None
 
     def add_question(self, owner_id: int | None, data: dict) -> dict:
         question_id, timestamp = secrets.token_hex(16), utc_now()
         with self.lock, self.db:
-            self.db.execute("INSERT INTO interview_questions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            self.db.execute("""INSERT INTO interview_questions
+                (id,owner_id,profession_id,company_name,grade,section,language,question,reference,
+                 source_kind,source_url,license,checks,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                             (question_id, owner_id, data["profession_id"], data["company_name"], data["grade"],
                              data["section"], data["language"], data["question"], data["reference"], data["source_kind"],
-                             data["source_url"], data["license"], timestamp, timestamp))
+                             data["source_url"], data["license"], data.get("checks", ""), timestamp, timestamp))
         return self.question(owner_id or 0, question_id)
 
     def import_questions(self, user_id: int, profession_id: str, rows: list[dict]) -> tuple[int, int]:
@@ -606,22 +619,26 @@ class InterviewTrainingStore:
                     skipped += 1
                     continue
                 existing.add(key)
-                self.db.execute("INSERT INTO interview_questions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                self.db.execute("""INSERT INTO interview_questions
+                    (id,owner_id,profession_id,company_name,grade,section,language,question,reference,
+                     source_kind,source_url,license,checks,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                                 (secrets.token_hex(16), user_id, profession_id, data["company_name"], data["grade"],
                                  data["section"], data["language"], data["question"], data["reference"],
-                                 data["source_kind"], data["source_url"], data["license"], timestamp, timestamp))
+                                 data["source_kind"], data["source_url"], data["license"],
+                                 data.get("checks", ""), timestamp, timestamp))
                 created += 1
         return created, skipped
 
     def update_question(self, user_id: int, question_id: str, is_admin: bool, data: dict) -> dict | None:
         with self.lock, self.db:
             cursor = self.db.execute("""UPDATE interview_questions SET company_name=?, grade=?, section=?,
-                language=?, question=?, reference=?, source_kind=?, source_url=?, license=?, updated_at=?
+                language=?, question=?, reference=?, source_kind=?, source_url=?, license=?, checks=?, updated_at=?
                 WHERE id=? AND profession_id=? AND (owner_id=? OR (owner_id IS NULL AND ?))""",
                 (data["company_name"], data["grade"], data["section"], data["language"], data["question"],
-                 data["reference"], data["source_kind"], data["source_url"], data["license"], utc_now(),
+                 data["reference"], data["source_kind"], data["source_url"], data["license"],
+                 data.get("checks", ""), utc_now(),
                  question_id, data["profession_id"], user_id, int(is_admin)))
-        return self.question(user_id, question_id) if cursor.rowcount else None
+        return self.question(user_id, question_id, is_admin=is_admin) if cursor.rowcount else None
 
     def delete_question(self, user_id: int, question_id: str, is_admin: bool) -> bool:
         with self.lock, self.db:

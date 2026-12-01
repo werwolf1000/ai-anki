@@ -282,6 +282,64 @@ class InterviewScenarioTest(unittest.TestCase):
             finally:
                 store.db.close()
 
+    def test_curated_checks_run_in_worker_and_stay_hidden_until_realistic_finish(self):
+        class FakeWorker:
+            configured = True
+
+            def __init__(self):
+                self.sent = None
+
+            def request(self, method, _path, body=None):
+                if method == "POST":
+                    self.sent = body
+                    return {"id": "remote-check"}
+                return {"status": "succeeded", "output": "hidden test details", "exit_code": 0, "passed": True}
+
+        with TemporaryDirectory() as temp:
+            store = InterviewTrainingStore(Path(temp) / "training.db", ROOT / "decks" / "tracks.json")
+            store.add_question(None, {"profession_id": "track:python", "company_name": "", "grade": "",
+                "section": "practice", "language": "python", "question": "Напишите функцию обработки списка чисел.",
+                "reference": "Функция должна корректно обработать пустой список.", "source_kind": "manual",
+                "source_url": "", "license": "", "checks": "assert open('main.py').read()"})
+            self.assertNotIn("checks", store.questions(1, "track:python")[0])
+            self.assertIsNone(store.questions(1, "track:python")[0]["reference"])
+            self.assertIn("checks", store.questions(1, "track:python", include_checks=True)[0])
+            worker = FakeWorker()
+            ctx = SimpleNamespace(user=SimpleNamespace(id=1, is_admin=False))
+            services = SimpleNamespace(root=ROOT, data_dir=Path(temp), evaluator=lambda _ctx:
+                                       SimpleNamespace(evaluate=lambda *args, **kwargs:
+                                                       SimpleNamespace(score=75, feedback="Проверено")))
+            app = FastAPI()
+            with patch("server.interview_training.InterviewTrainingStore", return_value=store), \
+                 patch("server.interview_training.WorkerClient", return_value=worker):
+                app.include_router(build_router(services, lambda: ctx))
+            client = TestClient(app)
+            try:
+                goal = client.post("/api/interview-training/goals", json={
+                    "profession_id": "track:python", "grade": "Junior"}).json()["goal"]
+                session = client.post("/api/interview-training/sessions", json={
+                    "goal_id": goal["id"], "include_practice": True,
+                    "feedback_mode": "realistic"}).json()["session"]
+                while session["status"] == "active" and not session["current_question"]["needs_code"]:
+                    session = client.post(f"/api/interview-training/sessions/{session['id']}/answers",
+                                          json={"answer": "Мой ответ"}).json()["session"]
+                code = "print('solution')"
+                response = client.post(f"/api/interview-training/sessions/{session['id']}/code-runs",
+                                       json={"code": code})
+                self.assertEqual(response.status_code, 201)
+                self.assertEqual(worker.sent["action"], "test")
+                self.assertIn("AI_ANKI_CHECK_OK:0", worker.sent["checks"])
+                run_id = response.json()["run"]["id"]
+                checked = client.get(f"/api/interview-training/code-runs/{run_id}").json()["run"]
+                self.assertTrue(checked["result"]["details_hidden"])
+                self.assertNotIn("output", checked["result"])
+                finished = client.post(f"/api/interview-training/sessions/{session['id']}/answers",
+                                       json={"answer": code}).json()["session"]
+                self.assertEqual(finished["status"], "completed")
+                self.assertEqual(finished["report"]["questions"][-1]["run"]["output"], "hidden test details")
+            finally:
+                store.db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

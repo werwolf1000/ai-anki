@@ -133,7 +133,7 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
           {item.raw_transcript && item.raw_transcript !== item.answer && <p className="mt-2 text-zinc-500">Исходная расшифровка речи: {item.raw_transcript}</p>}
           <p className="mt-2 text-zinc-400">Ожидаемые элементы: {item.reference}</p>
           {item.source_url?.startsWith("https://") && <a href={item.source_url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-violet-300">Источник вопроса</a>}
-          {item.run && <pre className="mt-2 overflow-x-auto rounded-lg bg-black/30 p-2 text-xs">Запуск: {item.run.status}{item.run.exit_code != null ? ` · код ${item.run.exit_code}` : ""}{"\n"}{item.run.output || "Вывод пуст"}</pre>}</div>)}</div></details>
+          {item.run && <pre className="mt-2 overflow-x-auto rounded-lg bg-black/30 p-2 text-xs">Запуск: {item.run.status}{item.run.exit_code != null ? ` · код ${item.run.exit_code}` : ""}{item.has_checks ? ` · тесты ${item.run.passed ? "пройдены" : "не пройдены"}` : ""}{"\n"}{item.run.output || "Вывод пуст"}</pre>}</div>)}</div></details>
     </section> : <section className="space-y-3 rounded-2xl border border-violet-500/20 bg-ink-900 p-5">
       <div className="flex flex-wrap justify-between gap-2 text-xs uppercase text-violet-300"><span>{session.current_question.kind} · {session.current_question.topic}</span>
         <span aria-live="off">Прошло {Math.floor(elapsedSeconds / 60)}:{String(elapsedSeconds % 60).padStart(2, "0")}</span></div>
@@ -148,7 +148,7 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
       {rawTranscript && <p className="text-xs text-zinc-500">Расшифровка сохранится отдельно от исправленного ответа: {rawTranscript}</p>}
       {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
       {run && <div className="rounded-xl border border-white/10 bg-black/20 p-3 text-xs text-zinc-300">
-        <div>Запуск: {run.status}{run.result?.exit_code != null ? ` · код завершения ${run.result.exit_code}` : ""}{run.code !== answer ? " · код изменён после запуска" : ""}</div>
+        <div>Запуск: {run.status}{run.result?.exit_code != null ? ` · код завершения ${run.result.exit_code}` : ""}{session.current_question.has_checks && run.result?.passed != null ? ` · тесты ${run.result.passed ? "пройдены" : "не пройдены"}` : ""}{run.result?.details_hidden ? " · результаты откроются в конце" : ""}{run.code !== answer ? " · код изменён после запуска" : ""}</div>
         <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap">{run.result?.output || "Вывод пока пуст"}</pre></div>}
       <div className="flex justify-end gap-2">{"speechSynthesis" in window && <button className="btn-ghost flex items-center gap-2" onClick={speakQuestion}>
         {speaking ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />} {speaking ? "Остановить" : "Озвучить"}</button>}{!session.current_question.needs_code && config?.asr_enabled &&

@@ -152,7 +152,7 @@ class InterviewTrainingStoreTest(unittest.TestCase):
         self.addCleanup(migrated.db.close)
         self.assertEqual(migrated.get_profession(3, "custom:old")["title"], "Старая профессия")
         self.assertEqual(migrated.market_settings()["refresh_hours"], 24)
-        self.assertEqual(migrated.db.execute("PRAGMA user_version").fetchone()[0], 10)
+        self.assertEqual(migrated.db.execute("PRAGMA user_version").fetchone()[0], 11)
 
 
 if __name__ == "__main__":

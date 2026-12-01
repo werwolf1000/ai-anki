@@ -7,7 +7,7 @@ const GRADES = ["Intern", "Junior", "Junior+", "Middle", "Middle+", "Senior", "L
 const SECTIONS = [["hr", "HR"], ["technical", "Технический"], ["practice", "Код"], ["algorithm", "Алгоритмы"],
   ["debug", "Отладка"], ["review", "Code Review"], ["design", "System Design"]];
 const empty = (professionId) => ({ profession_id: professionId, company_name: "", grade: "", section: "technical", language: "",
-  question: "", reference: "", source_kind: "manual", source_url: "", license: "", shared: false });
+  question: "", reference: "", source_kind: "manual", source_url: "", license: "", checks: "", shared: false });
 
 export default function InterviewQuestions({ professions, user }) {
   const [questions, setQuestions] = useState(null);
@@ -70,7 +70,7 @@ export default function InterviewQuestions({ professions, user }) {
     {error && <p role="alert" className="rounded-xl bg-rose-500/10 p-3 text-sm text-rose-300">{error}</p>}
     {editing && <form onSubmit={save} className="space-y-3 rounded-xl border border-violet-400/20 bg-ink-900 p-5">
       <h3 className="font-semibold">{editingId ? "Редактировать вопрос" : "Новый вопрос"}</h3>
-      <div className="grid gap-3 md:grid-cols-2"><label className="text-sm text-zinc-300">Раздел<select value={form.section} onChange={(e) => setForm((v) => ({ ...v, section: e.target.value }))}
+      <div className="grid gap-3 md:grid-cols-2"><label className="text-sm text-zinc-300">Раздел<select value={form.section} onChange={(e) => setForm((v) => ({ ...v, section: e.target.value, checks: e.target.value === "practice" ? v.checks : "" }))}
         className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white">{SECTIONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
         <label className="text-sm text-zinc-300">Грейд<select value={form.grade} onChange={(e) => setForm((v) => ({ ...v, grade: e.target.value }))}
           className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white"><option value="">Все</option>{GRADES.map((item) => <option key={item}>{item}</option>)}</select></label>
@@ -81,6 +81,10 @@ export default function InterviewQuestions({ professions, user }) {
         className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white" /></label>
       <label className="block text-sm text-zinc-300">Ожидаемые элементы ответа<textarea required minLength={10} rows={4} value={form.reference} onChange={(e) => setForm((v) => ({ ...v, reference: e.target.value }))}
         className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white" /></label>
+      {form.section === "practice" && <label className="block text-sm text-zinc-300">Проверочный скрипт (необязательно)
+        <textarea rows={6} value={form.checks || ""} onChange={(e) => setForm((v) => ({ ...v, checks: e.target.value }))}
+          placeholder="Python: assert ... или PHP: <?php ..." className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 font-mono text-xs text-white" />
+        <span className="mt-1 block text-xs text-zinc-500">Скрипт запускается в изолированном worker. Добавьте проверки решения; успешное завершение помечается автоматически. Для PHP начните с &lt;?php.</span></label>}
       <label className="block text-sm text-zinc-300">Происхождение<select value={form.source_kind} onChange={(e) => setForm((v) => ({ ...v, source_kind: e.target.value }))}
         className="mt-1 block rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white"><option value="manual">Добавлен вручную</option>
         <option value="public">Открытый источник</option></select></label>
@@ -92,7 +96,7 @@ export default function InterviewQuestions({ professions, user }) {
           <button className="btn-icon" aria-label="Редактировать вопрос" onClick={() => { setForm({ ...empty(professionId), ...q,
             source_kind: q.source_kind === "ai" ? "manual" : q.source_kind }); setEditingId(q.id); setEditing(true); }}><Pencil className="h-4 w-4" /></button>
           <button className="btn-icon" aria-label="Удалить вопрос" onClick={() => remove(q)}><Trash2 className="h-4 w-4" /></button></div>}</div>
-      <p className="mt-2 text-sm text-zinc-400">Ожидаемый ответ: {q.reference}</p>{q.company_name && <p className="mt-2 text-xs text-zinc-500">Компания: {q.company_name}</p>}
+      <p className="mt-2 text-sm text-zinc-400">{q.reference ? `Ожидаемый ответ: ${q.reference}` : "Ожидаемый ответ откроется в отчёте после тренировки"}</p>{q.company_name && <p className="mt-2 text-xs text-zinc-500">Компания: {q.company_name}</p>}
       {q.source_url?.startsWith("https://") && <a href={q.source_url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-xs text-violet-300">Источник · {q.license || "условия не указаны"}</a>}
     </article>)}</div> : <p className="rounded-xl border border-white/10 bg-ink-900 p-5 text-sm text-zinc-400">Сохранённых вопросов для этой профессии пока нет.</p>}
   </section>;

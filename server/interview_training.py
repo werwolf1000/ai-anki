@@ -111,6 +111,7 @@ class QuestionInput(BaseModel):
     source_kind: Literal["manual", "ai", "public"] = "manual"
     source_url: str = Field(default="", max_length=500)
     license: str = Field(default="", max_length=160)
+    checks: str = Field(default="", max_length=20000)
     shared: bool = False
 
 
@@ -136,6 +137,15 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
     sources = {"hh": HeadHunterSource()}
     worker = WorkerClient()
     refresh_lock = threading.Lock()
+
+    def public_code_run(user_id: int, run: dict | None) -> dict | None:
+        if run is None:
+            return None
+        session = store.session(user_id, run["session_id"])
+        if (session and session.get("feedback_mode") == "realistic" and session["status"] == "active"
+                and session["questions"][run["question_index"]].get("checks")):
+            return {**run, "result": {"status": run["status"], "details_hidden": True}}
+        return run
 
     def role_client(ctx: UserContext, role: str):
         provider_id = store.ai_settings()[role]
@@ -279,7 +289,8 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
 
     @router.get("/questions")
     def questions(profession_id: str | None = None, ctx: UserContext = Depends(current_ctx)) -> dict:
-        return {"questions": store.questions(ctx.user.id, profession_id)}
+        return {"questions": store.questions(ctx.user.id, profession_id,
+                                             is_admin=getattr(ctx.user, "is_admin", False))}
 
     @router.post("/questions", status_code=201)
     def create_question(body: QuestionInput, ctx: UserContext = Depends(current_ctx)) -> dict:
@@ -291,6 +302,10 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
             raise HTTPException(422, "Вопрос ИИ создаётся через генерацию")
         if body.source_kind == "public" and (not body.source_url.startswith("https://") or not body.license.strip()):
             raise HTTPException(422, "Для публичного источника укажите HTTPS-ссылку и лицензию")
+        if body.checks.strip() and (body.section != "practice" or body.language.lower() not in ("python", "php")):
+            raise HTTPException(422, "Проверочные скрипты доступны только для задач с кодом Python или PHP")
+        if body.checks.strip() and body.language.lower() == "php" and not body.checks.strip().startswith("<?php"):
+            raise HTTPException(422, "Проверочный скрипт PHP должен начинаться с <?php")
         owner_id = None if body.shared else ctx.user.id
         data = body.model_dump(exclude={"shared"})
         return {"question": store.add_question(owner_id, data)}
@@ -356,8 +371,14 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
                     "reference": row.get("reference") or row.get("answer"),
                     "source_kind": "public" if public else "manual",
                     "source_url": source_url if public else "", "license": license_name if public else "",
+                    "checks": row.get("checks", "") if text is None else "",
                     "shared": False,
                 }).model_dump(exclude={"shared"})
+                if data["checks"].strip() and (data["section"] != "practice" or
+                                                data["language"].lower() not in ("python", "php")):
+                    raise ValueError("Проверочные скрипты доступны только для Python и PHP")
+                if data["checks"].strip() and data["language"].lower() == "php" and not data["checks"].strip().startswith("<?php"):
+                    raise ValueError("Проверочный скрипт PHP должен начинаться с <?php")
                 valid.append(data)
             except Exception:  # noqa: BLE001 — one malformed row must not reject valid rows
                 invalid += 1
@@ -377,6 +398,10 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
             raise HTTPException(403, "Общий вопрос изменяет администратор")
         if body.source_kind == "public" and (not body.source_url.startswith("https://") or not body.license.strip()):
             raise HTTPException(422, "Для публичного источника укажите HTTPS-ссылку и лицензию")
+        if body.checks.strip() and (body.section != "practice" or body.language.lower() not in ("python", "php")):
+            raise HTTPException(422, "Проверочные скрипты доступны только для задач с кодом Python или PHP")
+        if body.checks.strip() and body.language.lower() == "php" and not body.checks.strip().startswith("<?php"):
+            raise HTTPException(422, "Проверочный скрипт PHP должен начинаться с <?php")
         data = body.model_dump(exclude={"shared"})
         data["source_kind"] = "manual" if old["source_kind"] == "ai" else body.source_kind
         return {"question": store.update_question(ctx.user.id, question_id,
@@ -572,7 +597,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         try:
             document = build_scenario(services, ctx, profession, goal,
                                       store.vacancies(ctx.user.id, profession["id"]),
-                                      question_bank=store.questions(ctx.user.id, profession["id"]),
+                                      question_bank=store.questions(ctx.user.id, profession["id"], include_checks=True),
                                       include_practice=body.include_practice or "practice" in body.sections,
                                       format=body.format,
                                       sections=body.sections or (["hr"] if focus_topics == ["HR"] else []),
@@ -659,22 +684,31 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
             raise HTTPException(503, "Сервис изолированного запуска не подключён")
         code = body.code.strip()
         entrypoint = "main.php" if language == "php" else "main.py"
+        checks = session["questions"][session["index"]].get("checks", "").strip()
+        if checks:
+            if language == "php" and not checks.startswith("<?php"):
+                raise HTTPException(422, "Проверочный скрипт PHP должен начинаться с <?php")
+            if language == "php" and checks.endswith("?>"):
+                checks = checks[:-2].rstrip()
+            marker = 'echo "AI_ANKI_CHECK_OK:0\\n";' if language == "php" else 'print("AI_ANKI_CHECK_OK:0")'
+            checks = checks + "\n" + marker + "\n"
         remote = worker.request("POST", "/jobs", {"runtime": language, "files": {entrypoint: code},
-                                                   "folders": [], "checks": "", "entrypoint": entrypoint,
-                                                   "action": "run", "step": 0})
+                                                   "folders": [], "checks": checks, "entrypoint": entrypoint,
+                                                   "action": "test" if checks else "run", "step": 0})
         try:
             run = store.add_code_run(ctx.user.id, session_id, session["index"], code, remote["id"])
         except Exception:
             worker.request("DELETE", "/jobs/" + remote["id"])
             raise
-        return {"run": run}
+        return {"run": public_code_run(ctx.user.id, run)}
 
     @router.get("/sessions/{session_id}/code-runs/latest")
     def latest_code_run(session_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
         session = store.session(ctx.user.id, session_id)
         if session is None:
             raise HTTPException(404, "Собеседование не найдено")
-        return {"run": store.latest_code_run(ctx.user.id, session_id, session["index"])}
+        return {"run": public_code_run(ctx.user.id,
+                                       store.latest_code_run(ctx.user.id, session_id, session["index"]))}
 
     @router.get("/code-runs/{run_id}")
     def get_code_run(run_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
@@ -687,7 +721,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
             except HTTPException as exc:
                 result = {"status": "failed", "passed": False, "output": str(exc.detail)}
             run = store.update_code_run(ctx.user.id, run_id, result)
-        return {"run": run}
+        return {"run": public_code_run(ctx.user.id, run)}
 
     @router.delete("/code-runs/{run_id}")
     def cancel_code_run(run_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
@@ -697,7 +731,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         if run["status"] in ("queued", "running"):
             result = worker.request("DELETE", "/jobs/" + run["remote_id"])
             run = store.update_code_run(ctx.user.id, run_id, result)
-        return {"run": run}
+        return {"run": public_code_run(ctx.user.id, run)}
 
     @router.get("/market/{profession_id}")
     def market(profession_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
