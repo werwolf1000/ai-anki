@@ -62,9 +62,12 @@ class InterviewTrainingStoreTest(unittest.TestCase):
             return current
 
         app = FastAPI()
+        fake_services = SimpleNamespace(data_dir=Path(self.temp.name), root=Path(self.temp.name),
+                                        check_client=lambda _ctx: SimpleNamespace(chat=lambda _messages:
+                                            '{"summary":"Опыт Python подтверждён только текстом резюме",'
+                                            '"skills":["Python"],"questions_to_verify":["Как тестировали SQL?"]}'))
         with patch("server.interview_training.InterviewTrainingStore", return_value=self.store):
-            app.include_router(build_router(
-                SimpleNamespace(data_dir=Path(self.temp.name), root=Path(self.temp.name)), current_ctx))
+            app.include_router(build_router(fake_services, current_ctx))
         client = TestClient(app)
         created = client.post("/api/interview-training/professions", json={"title": "Аналитик"})
         self.assertEqual(created.status_code, 201)
@@ -73,12 +76,21 @@ class InterviewTrainingStoreTest(unittest.TestCase):
             "profession_id": profession_id, "grade": "Junior", "desired_salary": 120000})
         self.assertEqual(goal.status_code, 201)
         goal_id = goal.json()["goal"]["id"]
+        uploaded = client.post(f"/api/interview-training/goals/{goal_id}/resume",
+                               files={"file": ("resume.txt", "Python developer with SQL".encode(), "text/plain")})
+        self.assertEqual(uploaded.status_code, 200)
+        self.assertIn("Python developer", uploaded.json()["goal"]["resume_text"])
+        analyzed = client.post(f"/api/interview-training/goals/{goal_id}/resume/analyze")
+        self.assertEqual(analyzed.status_code, 200)
+        self.assertEqual(analyzed.json()["goal"]["resume_analysis"]["skills"], ["Python"])
         own_question = client.post("/api/interview-training/questions", json={
             "profession_id": profession_id, "question": "Как проверить качество данных в отчёте?",
             "reference": "Проверить источник, полноту и согласованность данных."})
         self.assertEqual(own_question.status_code, 201)
         question_id = own_question.json()["question"]["id"]
         current.user.id = 2
+        self.assertEqual(client.post(f"/api/interview-training/goals/{goal_id}/resume",
+                                     files={"file": ("resume.txt", b"someone else's resume", "text/plain")}).status_code, 404)
         self.assertEqual(client.get(f"/api/interview-training/professions").status_code, 200)
         self.assertEqual(client.put(f"/api/interview-training/professions/{profession_id}",
                                     json={"title": "Чужая"}).status_code, 404)

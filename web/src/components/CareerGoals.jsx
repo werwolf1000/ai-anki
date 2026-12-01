@@ -13,6 +13,7 @@ export default function CareerGoals({ professions, onStart }) {
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(empty(professions[0]?.id));
   const [busy, setBusy] = useState(false);
+  const [resumeBusy, setResumeBusy] = useState("");
   const [error, setError] = useState("");
   const toast = useToast();
   const load = useCallback(() => api("/api/interview-training/goals").then((r) => setGoals(r.goals)).catch((e) => setError(e.message)), []);
@@ -44,6 +45,30 @@ export default function CareerGoals({ professions, onStart }) {
   async function remove(goal) {
     if (!window.confirm("Удалить карьерную цель и связанные с ней материалы?")) return;
     try { await api(`/api/interview-training/goals/${goal.id}`, { method: "DELETE" }); await load(); toast("Цель удалена", "success"); }
+    catch (e) { setError(e.message); }
+  }
+
+  async function uploadResume(goal, file) {
+    if (!file) return;
+    setResumeBusy(goal.id); setError("");
+    const form = new FormData(); form.append("file", file);
+    try { await api(`/api/interview-training/goals/${goal.id}/resume`, { method: "POST", form });
+      await load(); toast("Текст резюме извлечён", "success"); }
+    catch (e) { setError(e.message); }
+    finally { setResumeBusy(""); }
+  }
+
+  async function analyzeResume(goal) {
+    setResumeBusy(goal.id); setError("");
+    try { await api(`/api/interview-training/goals/${goal.id}/resume/analyze`, { method: "POST" });
+      await load(); toast("Анализ резюме готов", "success"); }
+    catch (e) { setError(e.message); }
+    finally { setResumeBusy(""); }
+  }
+
+  async function deleteResume(goal) {
+    if (!window.confirm("Удалить текст и анализ резюме из карьерной цели?")) return;
+    try { await api(`/api/interview-training/goals/${goal.id}/resume`, { method: "DELETE" }); await load(); }
     catch (e) { setError(e.message); }
   }
 
@@ -97,6 +122,17 @@ export default function CareerGoals({ professions, onStart }) {
         <div className="flex"><button className="btn-icon" onClick={() => open(goal)} title="Изменить" aria-label="Изменить цель"><Pencil className="h-4 w-4" /></button>
           <button className="btn-icon" onClick={() => remove(goal)} title="Удалить" aria-label="Удалить цель"><Trash2 className="h-4 w-4" /></button></div></div>
       {goal.desired_salary != null && <p className="mt-3 text-sm text-zinc-300">Ожидание: {goal.desired_salary.toLocaleString("ru-RU")} {goal.currency}</p>}
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+        <label className="btn-ghost cursor-pointer">{resumeBusy === goal.id ? "Обрабатываем…" : "Загрузить PDF, DOCX или TXT"}
+          <input type="file" accept=".pdf,.docx,.txt" className="sr-only" disabled={resumeBusy === goal.id} onChange={(e) => uploadResume(goal, e.target.files?.[0])} /></label>
+        {goal.resume_text && <><span>{goal.resume_filename || "Текст резюме"}</span>
+          <button className="btn-ghost" disabled={resumeBusy === goal.id} onClick={() => analyzeResume(goal)}>Анализировать с ИИ</button>
+          <button className="btn-ghost" onClick={() => deleteResume(goal)}>Удалить резюме</button></>}
+      </div>
+      {goal.resume_analysis && <div className="mt-3 rounded-xl border border-violet-400/20 bg-violet-400/5 p-3 text-sm">
+        <p className="text-xs text-violet-300">Анализ ИИ по тексту резюме</p><p className="mt-1 text-zinc-300">{goal.resume_analysis.summary}</p>
+        {goal.resume_analysis.skills?.length > 0 && <p className="mt-2 text-zinc-400">Заявленные навыки: {goal.resume_analysis.skills.join(", ")}</p>}
+        {goal.resume_analysis.questions_to_verify?.length > 0 && <p className="mt-2 text-zinc-400">Проверить на интервью: {goal.resume_analysis.questions_to_verify.join("; ")}</p>}</div>}
       {onStart && <button className="btn-primary mt-4" onClick={() => onStart(goal)}>Начать тренировку</button>}
     </article>)}</div> : <p className="rounded-xl border border-white/10 bg-ink-900 p-5 text-sm text-zinc-400">Целей пока нет. Добавьте первую для настройки тренировки.</p>}
   </div>;
