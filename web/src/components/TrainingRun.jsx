@@ -9,6 +9,7 @@ const CodeEditor = lazy(() => import("./CodeEditor"));
 
 export default function TrainingRun({ session, onChange, onBack, onStartPlan, config }) {
   const [answer, setAnswer] = useState("");
+  const [rawTranscript, setRawTranscript] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [run, setRun] = useState(null);
@@ -67,10 +68,11 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
     setError("");
     try {
       const result = await api(`/api/interview-training/sessions/${session.id}/answers`, {
-        method: "POST", body: { answer: answer.trim() },
+        method: "POST", body: { answer: answer.trim(), raw_transcript: rawTranscript },
       });
       onChange(result.session);
       setAnswer("");
+      setRawTranscript("");
       if (result.session.status === "completed") toast("Тренировка завершена", "success");
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
@@ -94,6 +96,7 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
     <div className="space-y-4">{session.answers.map((item, index) => <div key={index} className="space-y-2">
       <div className="rounded-2xl border border-white/10 bg-ink-900 p-4"><div className="mb-2 text-xs uppercase text-violet-300">{item.kind} · {item.topic}</div><RichText text={item.question} /></div>
       <div className="ml-auto max-w-[90%] rounded-2xl bg-violet-600/25 p-4 text-sm whitespace-pre-wrap">{item.answer}</div>
+      {item.raw_transcript && item.raw_transcript !== item.answer && <p className="text-xs text-zinc-500">Исходная расшифровка: {item.raw_transcript}</p>}
       {item.score != null && <div className="rounded-xl border border-white/10 bg-ink-900 p-4 text-sm text-zinc-300"><b className="text-white">Оценка {item.score}/100.</b> {item.feedback}</div>}
     </div>)}</div>
     {session.status === "completed" ? <section className="space-y-4 rounded-2xl border border-white/10 bg-ink-900 p-5">
@@ -114,6 +117,7 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
       <details className="text-sm"><summary className="cursor-pointer text-violet-300">Разбор вопросов и ожидаемых ответов</summary>
         <div className="mt-3 space-y-3">{session.report.questions.map((item, index) => <div key={index} className="rounded-xl bg-white/5 p-3">
           <div className="font-semibold">{index + 1}. {item.question}</div><p className="mt-2 text-zinc-300">Ваш ответ: {item.answer}</p>
+          {item.raw_transcript && item.raw_transcript !== item.answer && <p className="mt-2 text-zinc-500">Исходная расшифровка речи: {item.raw_transcript}</p>}
           <p className="mt-2 text-zinc-400">Ожидаемые элементы: {item.reference}</p>
           {item.source_url?.startsWith("https://") && <a href={item.source_url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-violet-300">Источник вопроса</a>}
           {item.run && <pre className="mt-2 overflow-x-auto rounded-lg bg-black/30 p-2 text-xs">Запуск: {item.run.status}{item.run.exit_code != null ? ` · код ${item.run.exit_code}` : ""}{"\n"}{item.run.output || "Вывод пуст"}</pre>}</div>)}</div></details>
@@ -127,13 +131,17 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
           onSubmit={send} height={260} /></Suspense> : <textarea rows={5} value={answer} disabled={busy}
             onChange={(e) => setAnswer(e.target.value)} placeholder="Ответьте своими словами…"
             className="w-full resize-y rounded-xl border border-white/10 bg-ink-950 p-3 text-sm text-white outline-none focus:border-violet-400" />}
+      {rawTranscript && <p className="text-xs text-zinc-500">Расшифровка сохранится отдельно от исправленного ответа: {rawTranscript}</p>}
       {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
       {run && <div className="rounded-xl border border-white/10 bg-black/20 p-3 text-xs text-zinc-300">
         <div>Запуск: {run.status}{run.result?.exit_code != null ? ` · код завершения ${run.result.exit_code}` : ""}{run.code !== answer ? " · код изменён после запуска" : ""}</div>
         <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap">{run.result?.output || "Вывод пока пуст"}</pre></div>}
       <div className="flex justify-end gap-2">{"speechSynthesis" in window && <button className="btn-ghost flex items-center gap-2" onClick={speakQuestion}>
         {speaking ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />} {speaking ? "Остановить" : "Озвучить"}</button>}{!session.current_question.needs_code && config?.asr_enabled &&
-        <VoiceButton disabled={busy} context={session.current_question.question} onText={(text) => setAnswer((value) => value ? `${value} ${text}` : text)} onStatus={(message, kind) => toast(message, kind)} />}
+        <VoiceButton disabled={busy} context={session.current_question.question} onText={(text) => {
+          setRawTranscript((value) => value ? `${value} ${text}` : text);
+          setAnswer((value) => value ? `${value} ${text}` : text);
+        }} onStatus={(message, kind) => toast(message, kind)} />}
         {session.current_question.needs_code && (run && ["queued", "running"].includes(run.status) ?
           <button className="btn-ghost flex items-center gap-2" onClick={cancelRun}><Square className="h-4 w-4" /> Остановить</button> :
           <button className="btn-ghost flex items-center gap-2" disabled={!answer.trim() || busy} onClick={runCode}><Play className="h-4 w-4" /> Запустить код</button>)}

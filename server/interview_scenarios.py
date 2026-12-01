@@ -222,6 +222,7 @@ def build_report(document: dict) -> dict:
             "strengths": list(dict.fromkeys(strengths)), "gaps": list(dict.fromkeys(gaps)),
             "questions": [{"kind": q["kind"], "topic": q["topic"], "question": q["card"]["question"],
                            "reference": q["card"]["reference"], "answer": q["answer"],
+                           "raw_transcript": q.get("raw_transcript"),
                            "score": q["score"], "feedback": q["feedback"],
                            "run": q.get("run"), "source_kind": q.get("source_kind", "anki_deck"),
                            "source_url": q.get("source_url", "")} for q in questions],
@@ -252,7 +253,7 @@ def public_session(session: dict) -> dict:
             "source_urls": session["source_urls"], "index": index, "total": len(questions),
             "current_question": current,
             "answers": [{"kind": q["kind"], "topic": q["topic"], "question": q["card"]["question"],
-                         "answer": q["answer"],
+                         "answer": q["answer"], "raw_transcript": q.get("raw_transcript"),
                          "score": q["score"] if session.get("feedback_mode") != "realistic" or session["status"] == "completed" else None,
                          "feedback": q["feedback"] if session.get("feedback_mode") != "realistic" or session["status"] == "completed" else None}
                         for q in questions if q["answer"] is not None],

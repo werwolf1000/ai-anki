@@ -83,6 +83,7 @@ class SessionStartInput(BaseModel):
 
 class TrainingAnswerInput(BaseModel):
     answer: str = Field(min_length=1, max_length=12000)
+    raw_transcript: str = Field(default="", max_length=12000)
 
 
 class CodeRunInput(BaseModel):
@@ -616,6 +617,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(502, "Модель не смогла оценить ответ. Ответ не сохранён, повторите отправку.") from exc
         question["answer"] = answer
+        question["raw_transcript"] = body.raw_transcript.strip() or None
         question["score"] = max(0, min(100, int(review.score)))
         question["feedback"] = str(review.feedback)[:8000]
         if run and run["code"] == answer and run["status"] in ("succeeded", "failed", "cancelled"):

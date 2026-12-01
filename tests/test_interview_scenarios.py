@@ -149,9 +149,12 @@ class InterviewScenarioTest(unittest.TestCase):
                                              json={"answer": "Чужой ответ"}).status_code, 404)
                 current.user.id = 1
                 answered = client.post(f"/api/interview-training/sessions/{session_id}/answers",
-                                       json={"answer": "Мой проект с измеримым результатом"})
+                                       json={"answer": "Мой проект с измеримым результатом",
+                                             "raw_transcript": "Мой проект с измеремым результатом"})
                 self.assertEqual(answered.status_code, 200)
                 self.assertEqual(answered.json()["session"]["index"], 1)
+                self.assertEqual(answered.json()["session"]["answers"][0]["raw_transcript"],
+                                 "Мой проект с измеремым результатом")
                 store.db.close()
                 reopened = InterviewTrainingStore(path, ROOT / "decks" / "tracks.json")
                 try:
@@ -168,6 +171,8 @@ class InterviewScenarioTest(unittest.TestCase):
                     finished = response.json()["session"]
                     self.assertEqual(finished["status"], "completed")
                     self.assertEqual(finished["report"]["score"], 80)
+                    self.assertEqual(finished["report"]["questions"][0]["raw_transcript"],
+                                     "Мой проект с измеремым результатом")
                     self.assertNotIn("certificate", finished)
                     weak = resumed.post("/api/interview-training/sessions", json={
                         "goal_id": goal["id"], "format": "weak_topics"})
