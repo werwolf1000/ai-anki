@@ -113,7 +113,8 @@ def _ai_questions(services, ctx, profession: dict, goal: dict, vacancies: list[d
 def build_scenario(services, ctx, profession: dict, goal: dict,
                    vacancies: list[dict], *, question_bank: list[dict] | None = None,
                    include_practice: bool = False, format: str = "full",
-                   sections: list[str] | None = None, feedback_mode: str = "training") -> dict:
+                   sections: list[str] | None = None, feedback_mode: str = "training",
+                   focus_topics: list[str] | None = None) -> dict:
     relevant = relevant_vacancies(goal, vacancies)
     signal = salary_signal(goal, relevant)
     bank = [q for q in (question_bank or []) if (not q["grade"] or q["grade"] == goal["grade"])
@@ -122,15 +123,23 @@ def build_scenario(services, ctx, profession: dict, goal: dict,
     bank_technical = [q for q in bank if q["section"] in ("technical", "algorithm", "debug", "review", "design")]
     bank_practice = [q for q in bank if q["section"] == "practice"]
     theory, practical = _track_cards(services, profession)
+    focused_theory = False
+    if focus_topics and theory:
+        focus = {topic.casefold() for topic in focus_topics}
+        matching = [card for card in theory if (card.topic or "").casefold() in focus]
+        if matching:
+            theory = matching
+            focused_theory = True
     if not theory and len(bank_technical) < 3:
         theory = _ai_questions(services, ctx, profession, goal, relevant)
     rng = random.SystemRandom()
     rng.shuffle(bank_hr)
     rng.shuffle(bank_technical)
-    selected_bank = bank_technical[:2] if theory else bank_technical[:5]
+    selected_bank = [] if format == "weak_topics" and focused_theory else bank_technical[:2] if theory else bank_technical[:5]
     count = 5 if goal["grade"] in ("Senior", "Lead") else 3
     selected_bank = selected_bank[:count]
-    hr = rng.sample(HR_QUESTIONS, 2 - min(1, len(bank_hr)))
+    hr_count = 0 if format == "weak_topics" and "HR" not in (focus_topics or []) else 2 - min(1, len(bank_hr))
+    hr = rng.sample(HR_QUESTIONS, hr_count)
     topics = {}
     for card in theory:
         topics.setdefault(card.topic or "Разное", []).append(card)
@@ -144,7 +153,7 @@ def build_scenario(services, ctx, profession: dict, goal: dict,
                 topics[topic].remove(selected[-1])
     questions = [{"kind": "hr", "topic": "HR", "card": asdict(Card(question=q, reference=ref, topic="HR"))}
                  for q, ref in hr]
-    if bank_hr:
+    if bank_hr and (format != "weak_topics" or "HR" in (focus_topics or [])):
         item = bank_hr[0]
         questions.insert(0, {"kind": "hr", "topic": "HR", "card": asdict(Card(
             question=item["question"], reference=item["reference"], topic="HR")),
@@ -185,10 +194,11 @@ def build_scenario(services, ctx, profession: dict, goal: dict,
     session_goal = {key: goal.get(key) for key in SESSION_GOAL_FIELDS}
     return {"version": 1, "profession_id": profession["id"], "profession_title": profession["title"],
             "goal": session_goal, "market_sample_size": len(relevant), "salary_signal": signal,
-            "format": format, "feedback_mode": feedback_mode,
+            "format": format, "feedback_mode": feedback_mode, "focus_topics": focus_topics or [],
             "scenario_plan": {"stages": stages, "estimated_minutes": sum(stage["minutes"] for stage in stages),
                               "basis": "Вопросы учебного трека, личной базы и доступных вакансий; "
-                                       "сведения о процессе найма компании не предполагаются."},
+                                       "сведения о процессе найма компании не предполагаются."
+                                       + (" Фокус: " + ", ".join(focus_topics[:8]) + "." if focus_topics else "")},
             "source_urls": list(dict.fromkeys([v["url"] for v in relevant if v.get("url")]
                                                + [q["source_url"] for q in questions if q.get("source_url")]))[:10],
             "questions": questions, "index": 0, "status": "active", "report": None}

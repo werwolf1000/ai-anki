@@ -216,7 +216,8 @@ export default function InterviewTraining({ navigate, user, config }) {
         {goals.map((goal) => <option key={goal.id} value={goal.id}>{goal.position || professions.find((p) => p.id === goal.profession_id)?.title} · {goal.grade}</option>)}</select></label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includePractice} onChange={(e) => setIncludePractice(e.target.checked)} />Добавить задачу с кодом, если она есть в треке</label>
         <div className="grid gap-3 sm:grid-cols-2"><label className="text-sm text-zinc-300">Длина собеседования<select value={trainingFormat} onChange={(e) => setTrainingFormat(e.target.value)} className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white">
-          <option value="full">Полное</option><option value="express">Экспресс, до 3 вопросов</option></select></label>
+          <option value="full">Полное</option><option value="express">Экспресс, до 3 вопросов</option>
+          <option value="weak_topics">Повторить слабые темы из отчёта</option></select></label>
           <label className="text-sm text-zinc-300">Обратная связь<select value={feedbackMode} onChange={(e) => setFeedbackMode(e.target.value)} className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white">
             <option value="training">После каждого ответа</option><option value="realistic">После завершения</option></select></label></div>
         <fieldset className="space-y-2"><legend className="text-sm text-zinc-300">Выбранные секции (пусто — все)</legend><div className="flex flex-wrap gap-x-4 gap-y-2">{[["hr", "HR"], ["technical", "Техническая"], ["practice", "Код"], ["algorithm", "Алгоритмы"], ["debug", "Отладка"], ["review", "Code Review"], ["design", "System Design"]].map(([kind, label]) =>

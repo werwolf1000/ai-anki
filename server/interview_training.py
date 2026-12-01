@@ -67,7 +67,7 @@ class CareerGoalInput(BaseModel):
 class SessionStartInput(BaseModel):
     goal_id: str = Field(min_length=1, max_length=100)
     include_practice: bool = False
-    format: Literal["full", "express"] = "full"
+    format: Literal["full", "express", "weak_topics"] = "full"
     feedback_mode: Literal["training", "realistic"] = "training"
     sections: list[Literal["hr", "technical", "practice", "algorithm", "debug", "review", "design"]] = Field(
         default_factory=list, max_length=7)
@@ -523,13 +523,25 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         profession = store.get_profession(ctx.user.id, goal["profession_id"])
         if profession is None:
             raise HTTPException(404, "Профессия не найдена")
+        focus_topics = []
+        if body.format == "weak_topics":
+            completed = next((item for item in store.sessions(ctx.user.id, limit=1000)
+                              if item["goal_id"] == body.goal_id and item["status"] == "completed"), None)
+            if completed is None:
+                raise HTTPException(422, "Сначала завершите обычное собеседование для этой цели")
+            report = completed.get("report") or {}
+            focus_topics = (report.get("gaps") or [item["name"] for item in
+                            sorted(report.get("competencies") or [], key=lambda item: item["score"])[:2]])[:8]
+            if not focus_topics:
+                raise HTTPException(422, "В предыдущем отчёте нет тем для повторения")
         try:
             document = build_scenario(services, ctx, profession, goal,
                                       store.vacancies(ctx.user.id, profession["id"]),
                                       question_bank=store.questions(ctx.user.id, profession["id"]),
                                       include_practice=body.include_practice or "practice" in body.sections,
-                                      format=body.format, sections=body.sections,
-                                      feedback_mode=body.feedback_mode)
+                                      format=body.format,
+                                      sections=body.sections or (["hr"] if focus_topics == ["HR"] else []),
+                                      feedback_mode=body.feedback_mode, focus_topics=focus_topics)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         except Exception as exc:  # noqa: BLE001

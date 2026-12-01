@@ -70,6 +70,18 @@ class InterviewScenarioTest(unittest.TestCase):
                                  goal, [], sections=["hr"])
         self.assertTrue(all(item["kind"] == "hr" for item in hr_only["questions"]))
 
+    def test_weak_topic_retake_prioritizes_previous_topic(self):
+        profession = {"id": "track:python", "title": "Python-разработчик", "track_id": "python"}
+        goal = {"grade": "Junior", "region": "", "currency": "RUR", "desired_salary": None,
+                "target_company": ""}
+        first = build_scenario(SimpleNamespace(root=ROOT), None, profession, goal, [])
+        focus = next(item["topic"] for item in first["questions"] if item["kind"] == "technical")
+        retake = build_scenario(SimpleNamespace(root=ROOT), None, profession, goal, [],
+                                format="weak_topics", focus_topics=[focus])
+        self.assertEqual(retake["focus_topics"], [focus])
+        self.assertTrue(all(item["topic"] == focus for item in retake["questions"]))
+        self.assertIn(focus, retake["scenario_plan"]["basis"])
+
     def test_resume_is_not_copied_into_sessions_and_legacy_snapshots_are_cleaned(self):
         with TemporaryDirectory() as temp:
             path = Path(temp) / "training.db"
@@ -123,6 +135,8 @@ class InterviewScenarioTest(unittest.TestCase):
             try:
                 goal = client.post("/api/interview-training/goals", json={
                     "profession_id": "track:python", "grade": "Junior"}).json()["goal"]
+                self.assertEqual(client.post("/api/interview-training/sessions", json={
+                    "goal_id": goal["id"], "format": "weak_topics"}).status_code, 422)
                 started = client.post("/api/interview-training/sessions", json={"goal_id": goal["id"]})
                 self.assertEqual(started.status_code, 201)
                 session = started.json()["session"]
@@ -155,6 +169,10 @@ class InterviewScenarioTest(unittest.TestCase):
                     self.assertEqual(finished["status"], "completed")
                     self.assertEqual(finished["report"]["score"], 80)
                     self.assertNotIn("certificate", finished)
+                    weak = resumed.post("/api/interview-training/sessions", json={
+                        "goal_id": goal["id"], "format": "weak_topics"})
+                    self.assertEqual(weak.status_code, 201)
+                    self.assertEqual(weak.json()["session"]["format"], "weak_topics")
                     self.assertEqual(resumed.post(f"/api/interview-training/sessions/{session_id}/answers",
                                                   json={"answer": "Ещё ответ"}).status_code, 409)
                     created_plan = resumed.post("/api/interview-training/plans", json={
