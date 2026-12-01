@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Copy, Minus, Square, X } from "lucide-react";
 import { isDesktop, windowControls } from "../lib/desktop";
-import { Logo } from "./ui";
+import { Logo, SidebarToggle } from "./ui";
 
 /** Заголовок frameless-окна Electron: перетаскивание + кнопки окна. */
-export default function TitleBar({ subtitle }) {
+export default function TitleBar({ subtitle, sidebarCollapsed, onToggleSidebar }) {
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
     if (!isDesktop) return;
@@ -18,7 +18,13 @@ export default function TitleBar({ subtitle }) {
       onDoubleClick={windowControls.toggleMaximize}
     >
       <div className="flex items-center gap-2.5 text-xs">
-        <Logo size={20} />
+        {onToggleSidebar ? (
+          <>
+            <span className="md:hidden"><Logo size={20} /></span>
+            <SidebarToggle collapsed={sidebarCollapsed} onToggle={onToggleSidebar} size={20}
+              className="no-drag -ml-3 hidden h-10 hover:bg-white/[0.06] md:flex" />
+          </>
+        ) : <Logo size={20} />}
         <span className="font-semibold tracking-wide text-zinc-200">AI Anki</span>
         {subtitle && <span className="text-zinc-500">· {subtitle}</span>}
       </div>

@@ -177,14 +177,26 @@ export function Backdrop() {
 
 export function Logo({ size = 34 }) {
   return (
-    <div
+    <span
       className="relative flex items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-rose-500 shadow-glow-violet"
       style={{ width: size, height: size }}
     >
       <svg viewBox="0 0 24 24" width={size * 0.55} height={size * 0.55} fill="none" stroke="white" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
         <path d="M6 19 12 5l6 14M8.6 13.5h6.8" />
       </svg>
-    </div>
+    </span>
+  );
+}
+
+export function SidebarToggle({ collapsed, onToggle, size, className, children }) {
+  const label = collapsed ? "Развернуть боковое меню" : "Свернуть боковое меню";
+  return (
+    <button type="button" onClick={onToggle} onDoubleClick={(e) => e.stopPropagation()}
+      aria-controls="app-sidebar" aria-expanded={!collapsed} aria-label={label} title={label}
+      className={`${className} items-center rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-400`}>
+      <span className="flex w-11 shrink-0 justify-center"><Logo size={size} /></span>
+      {children}
+    </button>
   );
 }
 

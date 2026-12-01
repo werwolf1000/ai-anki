@@ -4,7 +4,7 @@ import { BookOpenText, Briefcase, FolderCode, LayoutDashboard, Layers, LogOut, S
 import { api, getServer, getToken, setToken, setUnauthorizedHandler } from "./lib/api";
 import { desktop, isDesktop } from "./lib/desktop";
 import { readRoute, writeRoute } from "./lib/route";
-import { Backdrop, Logo, Spinner, ToastProvider, useToast } from "./components/ui";
+import { Backdrop, SidebarToggle, Spinner, ToastProvider, useToast } from "./components/ui";
 import TitleBar from "./components/TitleBar";
 import AuthScreen from "./views/AuthScreen";
 import Dashboard from "./views/Dashboard";
@@ -52,6 +52,8 @@ function Root() {
   const [decks, setDecks] = useState(null);
   const [exam, setExam] = useState(null); // ответ /api/tracks/{id}/exam
   const [interview, setInterview] = useState(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const toggleSidebar = () => setSidebarCollapsed((collapsed) => !collapsed);
   const toast = useToast();
   const studyPushed = useRef(false);
   const restoring = useRef(false);
@@ -226,7 +228,8 @@ function Root() {
 
   return (
     <div className="flex h-full flex-col">
-      <TitleBar subtitle={subtitle} />
+      <TitleBar subtitle={subtitle} sidebarCollapsed={sidebarCollapsed}
+        onToggleSidebar={user && !exam && !interview && !study && (route.view !== "study" || exiting.current) ? toggleSidebar : undefined} />
       <Backdrop />
       <div className="relative min-h-0 flex-1">
         <>
@@ -263,7 +266,8 @@ function Root() {
             </motion.div>
           ) : (
             <motion.div key="shell" className="flex h-full" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-              <Sidebar user={user} view={view} setView={setView} onLogout={logout} />
+              <Sidebar user={user} view={view} setView={setView} onLogout={logout}
+                collapsed={sidebarCollapsed} onToggle={toggleSidebar} />
               <main className="min-w-0 flex-1 overflow-y-auto pb-24 md:pb-0">
                 <AnimatePresence mode="wait">
                   <motion.div
@@ -306,27 +310,28 @@ function Root() {
   );
 }
 
-function Sidebar({ user, view, setView, onLogout }) {
+function Sidebar({ user, view, setView, onLogout, collapsed, onToggle }) {
   const initials = (user.display_name || user.username).slice(0, 2).toUpperCase();
+  const labelClass = `whitespace-nowrap transition-opacity duration-150 motion-reduce:transition-none ${collapsed ? "opacity-0" : "opacity-100"}`;
   return (
     <>
       {/* десктоп */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-white/[0.05] bg-ink-950/40 p-4 backdrop-blur-xl md:flex">
+      <aside id="app-sidebar" className={`hidden shrink-0 flex-col overflow-x-hidden overflow-y-auto border-r border-white/[0.05] bg-ink-950/40 py-4 backdrop-blur-xl transition-[width,padding] duration-200 ease-in-out motion-reduce:transition-none md:flex ${collapsed ? "w-[4.5rem] px-3" : "w-64 px-4"}`}>
         {!isDesktop && (
-          <div className="mb-8 flex items-center gap-3 px-2 pt-1">
-            <Logo />
-            <div>
-              <div className="font-extrabold tracking-tight">AI Anki</div>
-              <div className="text-[11px] text-zinc-500">ИИ-экзаменатор</div>
-            </div>
-          </div>
+          <SidebarToggle collapsed={collapsed} onToggle={onToggle} className="mb-8 flex min-h-11 shrink-0 gap-2 overflow-hidden text-left hover:bg-white/[0.04]">
+            <span className={labelClass}>
+              <span className="block font-extrabold tracking-tight">AI Anki</span>
+              <span className="block text-[11px] text-zinc-500">ИИ-экзаменатор</span>
+            </span>
+          </SidebarToggle>
         )}
         <nav className={`flex flex-col gap-1 ${isDesktop ? "mt-2" : ""}`}>
           {NAV.map((n) => (
             <button
               key={n.id}
               onClick={() => setView(n.id)}
-              className={`relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${view === n.id ? "text-white" : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"}`}
+              aria-label={n.label} aria-current={view === n.id ? "page" : undefined} title={collapsed ? n.label : undefined}
+              className={`relative flex min-h-11 items-center gap-3 overflow-hidden rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors ${view === n.id ? "text-white" : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"}`}
             >
               {view === n.id && (
                 <motion.span
@@ -335,20 +340,24 @@ function Sidebar({ user, view, setView, onLogout }) {
                   transition={{ type: "spring", stiffness: 420, damping: 34 }}
                 />
               )}
-              <n.icon className="relative h-[18px] w-[18px]" />
-              <span className="relative">{n.label}</span>
+              <n.icon className="relative h-[18px] w-[18px] shrink-0" />
+              <span className={`relative ${labelClass}`}>{n.label}</span>
             </button>
           ))}
         </nav>
-        <div className="mt-auto flex items-center gap-3 rounded-xl border border-white/[0.05] bg-white/[0.02] p-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-violet-500/40 to-rose-500/40 text-xs font-bold">
-            {initials}
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-semibold">{user.display_name || user.username}</div>
-            <div className="truncate text-[11px] text-zinc-500">{user.is_admin ? "Администратор" : `@${user.username}`}</div>
-          </div>
-          <button className="btn-icon" onClick={onLogout} title="Выйти" aria-label="Выйти">
+        <div className={`mt-auto flex shrink-0 items-center overflow-hidden rounded-xl ${collapsed ? "justify-center" : "gap-3 border border-white/[0.05] bg-white/[0.02] p-3"}`}>
+          {!collapsed && (
+            <>
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-violet-500/40 to-rose-500/40 text-xs font-bold">
+                {initials}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-semibold">{user.display_name || user.username}</div>
+                <div className="truncate text-[11px] text-zinc-500">{user.is_admin ? "Администратор" : `@${user.username}`}</div>
+              </div>
+            </>
+          )}
+          <button className={`btn-icon shrink-0 ${collapsed ? "h-11 w-11" : ""}`} onClick={onLogout} title="Выйти" aria-label="Выйти">
             <LogOut className="h-4 w-4" />
           </button>
         </div>
