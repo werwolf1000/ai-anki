@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { BookOpenText, BriefcaseBusiness, Pencil, Plus, Trash2 } from "lucide-react";
+import { BookOpenText, BriefcaseBusiness, ExternalLink, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { Spinner, useToast } from "../components/ui";
 
@@ -16,13 +16,19 @@ function professionForm(profession) {
   };
 }
 
-export default function InterviewTraining({ navigate }) {
+export default function InterviewTraining({ navigate, user }) {
   const [professions, setProfessions] = useState(null);
   const [tab, setTab] = useState("overview");
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(professionForm(null));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [market, setMarket] = useState(null);
+  const [marketError, setMarketError] = useState("");
+  const [marketBusy, setMarketBusy] = useState(false);
+  const [marketProfession, setMarketProfession] = useState("");
+  const [settings, setSettings] = useState(null);
+  const [settingsBusy, setSettingsBusy] = useState(false);
   const toast = useToast();
 
   const load = useCallback(async () => {
@@ -30,6 +36,47 @@ export default function InterviewTraining({ navigate }) {
     catch (e) { setError(e.message); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  const activeMarketProfession = marketProfession || professions?.[0]?.id || "";
+  useEffect(() => {
+    if (tab !== "market" || !activeMarketProfession) return;
+    setMarket(null);
+    api(`/api/interview-training/market/${activeMarketProfession}`)
+      .then((data) => { setMarket(data); setMarketError(""); })
+      .catch((e) => setMarketError(e.message));
+  }, [tab, activeMarketProfession]);
+  useEffect(() => {
+    if (tab !== "market" || market?.refresh?.status !== "running" || !activeMarketProfession) return;
+    const timer = window.setTimeout(() => {
+      api(`/api/interview-training/market/${activeMarketProfession}`)
+        .then((data) => setMarket(data)).catch((e) => setMarketError(e.message));
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [tab, activeMarketProfession, market]);
+  useEffect(() => {
+    if (tab !== "settings" || !user?.is_admin) return;
+    api("/api/interview-training/settings").then(setSettings).catch((e) => setError(e.message));
+  }, [tab, user?.is_admin]);
+
+  async function saveSettings(event) {
+    event.preventDefault();
+    setSettingsBusy(true);
+    try {
+      const result = await api("/api/interview-training/settings", { method: "PUT", body: settings.settings });
+      setSettings((current) => ({ ...current, settings: result.settings }));
+      toast("Настройки рынка сохранены", "success");
+    } catch (e) { setError(e.message); }
+    finally { setSettingsBusy(false); }
+  }
+
+  async function refreshMarket() {
+    setMarketBusy(true);
+    setMarketError("");
+    try {
+      setMarket(await api(`/api/interview-training/market/${activeMarketProfession}/refresh`, { method: "POST" }));
+      toast("Вакансии обновлены", "success");
+    } catch (e) { setMarketError(e.message); }
+    finally { setMarketBusy(false); }
+  }
 
   function openForm(profession = null) {
     setEditing(profession || { id: null, custom: true });
@@ -71,7 +118,7 @@ export default function InterviewTraining({ navigate }) {
     <header><h1 className="text-3xl font-extrabold tracking-tight">Собеседования</h1>
       <p className="mt-2 max-w-3xl text-sm text-zinc-400">Подготовка к трудоустройству по профессиям и требованиям работодателей.</p></header>
     <nav className="flex flex-wrap gap-2 border-b border-white/10 pb-3" aria-label="Разделы собеседований">
-      {[{ id: "overview", label: "Обзор" }, { id: "professions", label: "Профессии" }].map((item) =>
+      {[{ id: "overview", label: "Обзор" }, { id: "market", label: "Рынок труда" }, { id: "professions", label: "Профессии" }, ...(user?.is_admin ? [{ id: "settings", label: "Настройки модуля" }] : [])].map((item) =>
         <button key={item.id} className={tab === item.id ? "btn-primary" : "btn-ghost"} aria-current={tab === item.id ? "page" : undefined}
           onClick={() => { setTab(item.id); setEditing(null); setError(""); }}>{item.label}</button>)}
     </nav>
@@ -85,6 +132,56 @@ export default function InterviewTraining({ navigate }) {
         <h2 className="mt-4 text-xl font-semibold">Связь с обучением</h2>
         <p className="mt-2 text-sm text-zinc-400">Встроенные профессии связаны с учебниками и колодами AI Anki.</p>
         <button className="btn-ghost mt-5" onClick={() => navigate({ view: "tracks" })}>Открыть учебные треки</button></section>
+    </div> : tab === "settings" ? !settings ? <Spinner className="h-6 w-6" /> : <form onSubmit={saveSettings} className="max-w-2xl space-y-4 rounded-2xl border border-white/10 bg-ink-900 p-5">
+      <h2 className="text-lg font-semibold">HeadHunter</h2>
+      <p className="text-sm text-zinc-400">Данные загружаются через официальный API. Автоматическое обновление запускается при открытии рынка труда, если данные устарели.</p>
+      <p className="text-sm text-zinc-400">Токен API: {settings.token_configured ? "задан на сервере" : "не задан; доступ зависит от публичных лимитов HeadHunter"}. Для настройки укажите переменные AI_ANKI_HH_TOKEN и AI_ANKI_HH_USER_AGENT на сервере.</p>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={settings.settings.enabled} onChange={(e) => setSettings((current) => ({ ...current, settings: { ...current.settings, enabled: e.target.checked } }))} />Автоматическое обновление</label>
+      {[{ key: "refresh_hours", label: "Интервал обновления, часов", min: 1, max: 168 }, { key: "max_vacancies", label: "Максимум вакансий за обновление", min: 1, max: 100 }].map((item) =>
+        <label key={item.key} className="block text-sm text-zinc-300">{item.label}<input type="number" min={item.min} max={item.max} value={settings.settings[item.key]}
+          onChange={(e) => setSettings((current) => ({ ...current, settings: { ...current.settings, [item.key]: Number(e.target.value) } }))}
+          className="mt-1 block w-44 rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white" /></label>)}
+      <button className="btn-primary" disabled={settingsBusy}>{settingsBusy ? "Сохраняем…" : "Сохранить настройки"}</button>
+    </form> : tab === "market" ? <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3"><label className="text-sm text-zinc-300">Профессия
+        <select value={activeMarketProfession} onChange={(e) => setMarketProfession(e.target.value)}
+          className="mt-1 block min-w-64 rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-white">
+          {professions.map((profession) => <option key={profession.id} value={profession.id}>{profession.title}</option>)}
+        </select></label>
+        <button className="btn-primary flex items-center gap-2" disabled={!activeMarketProfession || marketBusy} onClick={refreshMarket}>
+          <RefreshCw className={`h-4 w-4 ${marketBusy ? "animate-spin" : ""}`} /> {marketBusy ? "Загружаем…" : "Обновить вакансии"}</button></div>
+      {marketError && <p role="alert" className="rounded-xl border border-rose-500/20 bg-rose-500/10 p-3 text-sm text-rose-200">{marketError}</p>}
+      {!market ? <Spinner className="h-6 w-6" /> : <>
+        <div className="grid gap-3 sm:grid-cols-3">{[
+          ["Вакансий в выборке", market.summary.vacancy_count],
+          ["С полной зарплатной вилкой", market.summary.salary_count],
+          ["Обновлено", market.refresh?.finished_at ? new Date(market.refresh.finished_at).toLocaleDateString("ru-RU") : "Не обновлялось"],
+        ].map(([label, value]) => <div key={label} className="rounded-xl border border-white/10 bg-ink-900 p-4">
+          <div className="text-xs text-zinc-400">{label}</div><div className="mt-2 text-xl font-semibold">{value}</div></div>)}</div>
+        {market.refresh?.status === "failed" && <p className="rounded-xl bg-amber-400/10 p-3 text-sm text-amber-200">Последнее обновление не удалось: {market.refresh.error}</p>}
+        {market.summary.insufficient_data && <p className="rounded-xl bg-amber-400/10 p-3 text-sm text-amber-200">Данных мало для уверенных выводов. Загрузите вакансии и проверяйте размер каждой выборки.</p>}
+        <p className="text-xs text-zinc-500">Период публикаций: {market.summary.period_start?.slice(0, 10) || "нет данных"} — {market.summary.period_end?.slice(0, 10) || "нет данных"}. Грейд определён по названию и опыту, это оценка системы.</p>
+        <section className="space-y-3 rounded-2xl border border-white/10 bg-ink-900 p-5"><h2 className="text-lg font-semibold">Зарплаты</h2>
+          <p className="text-sm text-zinc-400">{market.summary.salary_method}</p>
+          {market.summary.salary_groups.length ? <div className="overflow-x-auto"><table className="w-full text-left text-sm">
+            <thead className="text-zinc-400"><tr><th className="p-2">Группа</th><th className="p-2">Выборка</th><th className="p-2">Медиана</th><th className="p-2">25–75%</th><th className="p-2">Достоверность</th></tr></thead>
+            <tbody>{market.summary.salary_groups.map((group) => <tr key={`${group.region}-${group.currency}-${group.gross}`} className="border-t border-white/5">
+              <td className="p-2">{group.region || "Регион не указан"} · {group.currency} · {group.gross ? "до налога" : "после налога"}</td>
+              <td className="p-2">{group.sample_size}</td><td className="p-2">{group.median.toLocaleString("ru-RU")}</td>
+              <td className="p-2">{group.p25.toLocaleString("ru-RU")}–{group.p75.toLocaleString("ru-RU")}</td><td className="p-2">{group.confidence}</td></tr>)}</tbody></table></div>
+            : <p className="text-sm text-zinc-500">Сопоставимых зарплатных вилок пока нет.</p>}</section>
+        <div className="grid gap-3 md:grid-cols-2"><section className="rounded-2xl border border-white/10 bg-ink-900 p-5"><h2 className="font-semibold">Навыки</h2>
+          <p className="mt-1 text-xs text-zinc-500">Частота по явно указанным ключевым навыкам, из {market.summary.vacancy_count} вакансий.</p>
+          <div className="mt-3 space-y-2">{market.summary.skills.length ? market.summary.skills.map((skill) => <div key={skill.name} className="flex justify-between text-sm"><span>{skill.name}</span><span className="text-zinc-400">{skill.count}</span></div>) : <p className="text-sm text-zinc-500">Навыки не указаны.</p>}</div></section>
+          <section className="rounded-2xl border border-white/10 bg-ink-900 p-5"><h2 className="font-semibold">Работодатели</h2>
+            <div className="mt-3 space-y-2">{market.summary.companies.length ? market.summary.companies.map((company) => <div key={company.name} className="flex justify-between text-sm"><span>{company.name}</span><span className="text-zinc-400">{company.count}</span></div>) : <p className="text-sm text-zinc-500">Пока нет вакансий.</p>}</div></section></div>
+        <section className="space-y-3"><h2 className="text-lg font-semibold">Вакансии</h2>{market.vacancies.length ? market.vacancies.map((vacancy) => <article key={`${vacancy.source}:${vacancy.external_id}`} className="rounded-xl border border-white/10 bg-ink-900 p-4">
+          <div className="flex items-start justify-between gap-3"><div><h3 className="font-semibold">{vacancy.title}</h3><p className="mt-1 text-sm text-zinc-400">{vacancy.employer} · {vacancy.region} · {vacancy.experience || "опыт не указан"}</p></div>
+            {vacancy.url && <a href={vacancy.url} target="_blank" rel="noopener noreferrer" className="text-violet-300" aria-label={`Открыть вакансию ${vacancy.title}`}><ExternalLink className="h-4 w-4" /></a>}</div>
+          <p className="mt-2 text-sm text-zinc-400">{vacancy.salary_from != null || vacancy.salary_to != null ? `${vacancy.salary_from?.toLocaleString("ru-RU") || "—"}–${vacancy.salary_to?.toLocaleString("ru-RU") || "—"} ${vacancy.currency || ""} ${vacancy.gross == null ? "" : vacancy.gross ? "до налога" : "после налога"}` : "Зарплата не указана"}</p>
+          {vacancy.skills?.length > 0 && <p className="mt-2 text-xs text-zinc-500">{vacancy.skills.join(" · ")}</p>}
+        </article>) : <p className="text-sm text-zinc-500">Здесь появятся вакансии после обновления.</p>}</section>
+      </>}
     </div> : <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Профессии для поиска</h2>
         <p className="text-sm text-zinc-400">Изменения встроенных профессий сохраняются только для вашего аккаунта.</p></div>

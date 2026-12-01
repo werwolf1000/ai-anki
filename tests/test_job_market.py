@@ -1,0 +1,103 @@
+"""HeadHunter adapter tests use explicit fake API responses, never live vacancies."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from server.interview_training_store import InterviewTrainingStore
+from server.job_market import HeadHunterSource, VacancySourceError, market_summary
+
+
+class FakeResponse:
+    def __init__(self, data, status=200):
+        self.data = data
+        self.status_code = status
+        self.headers = {}
+
+    def json(self):
+        return self.data
+
+
+class FakeSession:
+    def __init__(self, responses):
+        self.responses = iter(responses)
+        self.calls = []
+
+    def get(self, url, *, params, headers, timeout):
+        self.calls.append((url, params, headers))
+        return next(self.responses)
+
+
+class JobMarketTest(unittest.TestCase):
+    def test_import_deduplicates_and_normalizes_explicit_fields(self):
+        item = {"id": "123", "name": "Junior Python Developer", "employer": {"name": "Example"},
+                "area": {"id": "1", "name": "Москва"}, "experience": {"id": "noExperience", "name": "Нет опыта"},
+                "salary": {"from": 100000, "to": 140000, "currency": "RUR", "gross": True},
+                "published_at": "2026-11-30T12:00:00+0300", "alternate_url": "https://hh.ru/vacancy/123"}
+        session = FakeSession([
+            FakeResponse({"items": [{"id": "1", "text": "Москва"}]}),
+            FakeResponse({"found": 2, "items": [item]}),
+            FakeResponse({"description": "<p>FastAPI</p>", "key_skills": [{"name": "Python 3"}, {"name": "python 3"}]}),
+            FakeResponse({"found": 2, "items": [item]}),
+        ])
+        adapter = HeadHunterSource(session, user_agent="AI-Anki tests", token="test-token", delay=0)
+        profession = {"title": "Python-разработчик", "region": "Москва", "sources": ["hh"],
+                      "search_queries": ["Python", "Junior Python"], "excluded_words": []}
+        vacancies, found = adapter.fetch(profession)
+        self.assertEqual(found, 4)
+        self.assertEqual(len(vacancies), 1)
+        self.assertEqual(vacancies[0]["skills"], ["Python"])
+        self.assertEqual(vacancies[0]["description"], "FastAPI")
+        self.assertEqual(vacancies[0]["grade"], "Junior")
+        self.assertEqual(session.calls[1][1]["area"], "1")
+        self.assertEqual(session.calls[1][2]["Authorization"], "Bearer test-token")
+
+    def test_restricted_api_is_reported_without_retry_or_bypass(self):
+        session = FakeSession([FakeResponse({}, 403)])
+        adapter = HeadHunterSource(session, delay=0)
+        with self.assertRaisesRegex(VacancySourceError, "ограничил доступ"):
+            adapter.fetch({"title": "Python", "search_queries": ["Python"], "sources": ["hh"]})
+        self.assertEqual(len(session.calls), 1)
+
+    def test_salary_groups_do_not_mix_currency_region_or_tax(self):
+        def vacancy(region, currency, gross, low, high):
+            return {"region": region, "currency": currency, "gross": gross,
+                    "salary_from": low, "salary_to": high, "skills": ["Python"], "employer": "Example"}
+        summary = market_summary([
+            vacancy("Москва", "RUR", True, 100, 200),
+            vacancy("Москва", "RUR", True, 200, 300),
+            vacancy("Москва", "RUR", False, 300, 400),
+            vacancy("Санкт-Петербург", "RUR", True, 400, 500),
+            vacancy("Москва", "USD", True, 1, 2),
+            vacancy("Москва", "RUR", True, None, 500),
+        ])
+        self.assertEqual(summary["vacancy_count"], 6)
+        self.assertEqual(summary["salary_count"], 5)
+        self.assertEqual(len(summary["salary_groups"]), 4)
+        main = next(group for group in summary["salary_groups"] if group["sample_size"] == 2)
+        self.assertEqual(main["median"], 200)
+        self.assertEqual((main["minimum"], main["maximum"]), (100, 300))
+        self.assertEqual(summary["skills"][0]["count"], 6)
+
+    def test_upsert_keeps_first_seen_and_user_scope(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp)
+            tracks = path / "tracks.json"
+            tracks.write_text('{"tracks": [{"id":"python","title":"Python-разработчик","decks":[]}]}', encoding="utf-8")
+            store = InterviewTrainingStore(path / "training.db", tracks)
+            try:
+                first = {"source": "hh", "external_id": "123", "title": "Developer", "skills": []}
+                refresh = store.begin_refresh(1, "track:python", "hh")
+                store.complete_refresh(refresh, 1, "track:python", [first], 1)
+                before = store.db.execute("SELECT first_seen_at FROM market_vacancies").fetchone()[0]
+                next_refresh = store.begin_refresh(1, "track:python", "hh")
+                store.complete_refresh(next_refresh, 1, "track:python", [dict(first, title="New title")], 1)
+                self.assertEqual(len(store.vacancies(1, "track:python")), 1)
+                self.assertEqual(store.vacancies(1, "track:python")[0]["title"], "New title")
+                self.assertEqual(store.vacancies(2, "track:python"), [])
+                self.assertEqual(store.db.execute("SELECT first_seen_at FROM market_vacancies").fetchone()[0], before)
+            finally:
+                store.db.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

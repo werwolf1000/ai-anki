@@ -1,5 +1,7 @@
 """Migration and ownership checks for employment interview training."""
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -72,6 +74,30 @@ class InterviewTrainingStoreTest(unittest.TestCase):
         self.assertEqual(client.put(f"/api/interview-training/professions/{profession_id}",
                                     json={"title": "Чужая"}).status_code, 404)
         self.assertEqual(client.delete(f"/api/interview-training/professions/{profession_id}").status_code, 404)
+        self.assertEqual(client.get("/api/interview-training/settings").status_code, 403)
+        current.user.is_admin = True
+        saved = client.put("/api/interview-training/settings", json={
+            "enabled": False, "refresh_hours": 12, "max_vacancies": 15})
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.json()["settings"]["max_vacancies"], 15)
+        market = client.get("/api/interview-training/market/track:python")
+        self.assertEqual(market.status_code, 200)
+        self.assertEqual(market.json()["summary"]["vacancy_count"], 0)
+
+    def test_stage_one_database_is_migrated_without_losing_professions(self):
+        self.store.db.close()
+        with closing(sqlite3.connect(self.db_path)) as db, db:
+            db.execute("DROP TABLE market_vacancies")
+            db.execute("DROP TABLE market_refreshes")
+            db.execute("DROP TABLE interview_market_settings")
+            db.execute("PRAGMA user_version = 1")
+            db.execute("INSERT INTO professions VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       ("custom:old", 3, None, "Старая профессия", '{"search_queries":["old"]}', "t", "t"))
+        migrated = InterviewTrainingStore(self.db_path, self.tracks_path)
+        self.addCleanup(migrated.db.close)
+        self.assertEqual(migrated.get_profession(3, "custom:old")["title"], "Старая профессия")
+        self.assertEqual(migrated.market_settings()["refresh_hours"], 24)
+        self.assertEqual(migrated.db.execute("PRAGMA user_version").fetchone()[0], 2)
 
 
 if __name__ == "__main__":

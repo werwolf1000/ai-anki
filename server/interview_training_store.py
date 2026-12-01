@@ -41,8 +41,43 @@ class InterviewTrainingStore:
                     updated_at TEXT NOT NULL,
                     PRIMARY KEY(user_id, profession_id)
                 );
+                CREATE TABLE IF NOT EXISTS market_vacancies (
+                    user_id INTEGER NOT NULL,
+                    profession_id TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    external_id TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    first_seen_at TEXT NOT NULL,
+                    fetched_at TEXT NOT NULL,
+                    PRIMARY KEY(user_id, profession_id, source, external_id)
+                );
+                CREATE INDEX IF NOT EXISTS market_vacancies_profession
+                    ON market_vacancies(user_id, profession_id, fetched_at);
+                CREATE TABLE IF NOT EXISTS market_refreshes (
+                    id TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    profession_id TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    found_count INTEGER NOT NULL DEFAULT 0,
+                    imported_count INTEGER NOT NULL DEFAULT 0,
+                    error TEXT
+                );
+                CREATE INDEX IF NOT EXISTS market_refreshes_profession
+                    ON market_refreshes(user_id, profession_id, started_at);
+                CREATE TABLE IF NOT EXISTS interview_market_settings (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    enabled INTEGER NOT NULL,
+                    refresh_hours INTEGER NOT NULL,
+                    max_vacancies INTEGER NOT NULL
+                );
             """)
-            self.db.execute("PRAGMA user_version = 1")
+            self.db.execute("""INSERT OR IGNORE INTO interview_market_settings VALUES (1, 1, 24, 40)""")
+            self.db.execute("""UPDATE market_refreshes SET status='failed', finished_at=?,
+                error='Обновление прервано перезапуском сервера' WHERE status='running'""", (utc_now(),))
+            self.db.execute("PRAGMA user_version = 2")
         self.sync_tracks(tracks_path)
 
     def sync_tracks(self, tracks_path: Path) -> None:
@@ -126,4 +161,66 @@ class InterviewTrainingStore:
     def delete_profession(self, user_id: int, profession_id: str) -> bool:
         with self.lock, self.db:
             cursor = self.db.execute("DELETE FROM professions WHERE id=? AND owner_id=?", (profession_id, user_id))
+            if cursor.rowcount:
+                self.db.execute("DELETE FROM market_vacancies WHERE user_id=? AND profession_id=?", (user_id, profession_id))
+                self.db.execute("DELETE FROM market_refreshes WHERE user_id=? AND profession_id=?", (user_id, profession_id))
         return cursor.rowcount > 0
+
+    def vacancies(self, user_id: int, profession_id: str) -> list[dict]:
+        if self.get_profession(user_id, profession_id) is None:
+            return []
+        with self.lock:
+            rows = self.db.execute("""SELECT payload FROM market_vacancies
+                WHERE user_id=? AND profession_id=? ORDER BY fetched_at DESC LIMIT 500""",
+                (user_id, profession_id)).fetchall()
+        return [json.loads(row["payload"]) for row in rows]
+
+    def last_refresh(self, user_id: int, profession_id: str) -> dict | None:
+        with self.lock:
+            row = self.db.execute("""SELECT * FROM market_refreshes WHERE user_id=? AND profession_id=?
+                ORDER BY started_at DESC LIMIT 1""", (user_id, profession_id)).fetchone()
+        return dict(row) if row else None
+
+    def last_success(self, user_id: int, profession_id: str) -> dict | None:
+        with self.lock:
+            row = self.db.execute("""SELECT * FROM market_refreshes WHERE user_id=? AND profession_id=?
+                AND status='complete' ORDER BY started_at DESC LIMIT 1""", (user_id, profession_id)).fetchone()
+        return dict(row) if row else None
+
+    def begin_refresh(self, user_id: int, profession_id: str, source: str) -> str:
+        refresh_id = secrets.token_hex(12)
+        with self.lock, self.db:
+            self.db.execute("INSERT INTO market_refreshes(id,user_id,profession_id,source,status,started_at) VALUES (?,?,?,?,?,?)",
+                            (refresh_id, user_id, profession_id, source, "running", utc_now()))
+        return refresh_id
+
+    def complete_refresh(self, refresh_id: str, user_id: int, profession_id: str,
+                         vacancies: list[dict], found_count: int) -> None:
+        timestamp = utc_now()
+        with self.lock, self.db:
+            for vacancy in vacancies:
+                self.db.execute("""INSERT INTO market_vacancies VALUES (?,?,?,?,?,?,?)
+                    ON CONFLICT(user_id, profession_id, source, external_id) DO UPDATE SET
+                    payload=excluded.payload, fetched_at=excluded.fetched_at""",
+                    (user_id, profession_id, vacancy["source"], vacancy["external_id"],
+                     json.dumps(vacancy, ensure_ascii=False), timestamp, timestamp))
+            self.db.execute("""UPDATE market_refreshes SET status='complete', finished_at=?,
+                found_count=?, imported_count=? WHERE id=?""",
+                (timestamp, found_count, len(vacancies), refresh_id))
+
+    def fail_refresh(self, refresh_id: str, message: str) -> None:
+        with self.lock, self.db:
+            self.db.execute("""UPDATE market_refreshes SET status='failed', finished_at=?, error=? WHERE id=?""",
+                            (utc_now(), message[:500], refresh_id))
+
+    def market_settings(self) -> dict:
+        with self.lock:
+            row = self.db.execute("SELECT * FROM interview_market_settings WHERE id=1").fetchone()
+        return {"enabled": bool(row["enabled"]), "refresh_hours": row["refresh_hours"],
+                "max_vacancies": row["max_vacancies"]}
+
+    def save_market_settings(self, *, enabled: bool, refresh_hours: int, max_vacancies: int) -> dict:
+        with self.lock, self.db:
+            self.db.execute("""UPDATE interview_market_settings SET enabled=?, refresh_hours=?,
+                max_vacancies=? WHERE id=1""", (int(enabled), refresh_hours, max_vacancies))
+        return self.market_settings()
