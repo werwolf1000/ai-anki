@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from server.interview_scenarios import build_report, build_scenario, public_session, salary_signal, relevant_vacancies
-from server.interview_plans import build_plan
+from server.interview_plans import attach_srs_progress, build_plan
 from server.syllabus import get_syllabus
 from server.interview_training import build_router
 from server.interview_training_store import InterviewTrainingStore
@@ -35,8 +35,17 @@ class InterviewScenarioTest(unittest.TestCase):
 
     def test_plan_links_existing_lesson_and_decks(self):
         lesson = get_syllabus("pro_python").lesson_titles()[0]
+        progress = {"due": 4}
+        calls = []
+
+        def deck_topics(_ctx, deck_id):
+            calls.append(deck_id)
+            return {"topics": [{"name": lesson, "total": 12, "due": progress["due"],
+                                "new": 2, "weak": 1}]}
+
         services = SimpleNamespace(
             books=SimpleNamespace(deck_ids=lambda _sy: {"qa": "qa-id", "live": "live-id"}),
+            deck_topics=deck_topics,
             knowledge=SimpleNamespace(fts_search=lambda _query, _sources, limit: [7],
                                       get_chunks=lambda _ids: [{"title": "Python docs", "url": "https://docs.python.org/3/"}]),
             videos=SimpleNamespace(links=lambda _book, _lesson: {"pin": [{"video": "v1", "start": 12}]},
@@ -53,6 +62,14 @@ class InterviewScenarioTest(unittest.TestCase):
         lesson_task = next(t for t in plan["tasks"] if t["kind"] == "lesson")
         self.assertEqual(lesson_task["materials"][0]["title"], "Python docs")
         self.assertEqual(lesson_task["videos"][0]["id"], "v1")
+        self.assertNotIn("srs_state", plan["tasks"][0])
+        attach_srs_progress(services, object(), plan)
+        cards = next(t for t in plan["tasks"] if t["kind"] == "cards")
+        self.assertEqual(cards["srs_state"], {"total": 12, "due": 4, "new": 2, "weak": 1})
+        self.assertEqual(calls.count("qa-id"), 1)
+        progress["due"] = 3
+        attach_srs_progress(services, object(), plan)
+        self.assertEqual(cards["srs_state"]["due"], 3)
 
     def test_curated_question_bank_can_drive_custom_profession(self):
         bank = [{"grade": "Junior", "company_name": "", "section": "technical", "language": "",

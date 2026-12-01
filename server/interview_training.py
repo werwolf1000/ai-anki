@@ -20,7 +20,7 @@ from app.deck import ChatMessage
 from app.ollama_client import _loads_llm_json
 from app.ollama_client import AnswerEvaluator
 from server.practice import WorkerClient
-from server.interview_plans import build_plan
+from server.interview_plans import attach_srs_progress, build_plan
 from server.interview_stats import training_statistics
 from server.interview_question_import import parse_question_file
 from server.resumes import MAX_FILE_BYTES, extract_resume
@@ -415,7 +415,9 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
 
     @router.get("/plans")
     def plans(ctx: UserContext = Depends(current_ctx)) -> dict:
-        return {"plans": store.plans(ctx.user.id)}
+        cache = {}
+        return {"plans": [attach_srs_progress(services, ctx, plan, cache)
+                          for plan in store.plans(ctx.user.id)]}
 
     @router.get("/statistics")
     def statistics(ctx: UserContext = Depends(current_ctx)) -> dict:
@@ -433,7 +435,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
             raise HTTPException(404, "Профессия не найдена")
         existing = store.plan_for_session(ctx.user.id, body.session_id)
         if existing:
-            return {"plan": existing}
+            return {"plan": attach_srs_progress(services, ctx, existing)}
         try:
             document = build_plan(services, session, profession, days=body.days,
                                   minutes_per_day=body.minutes_per_day,
@@ -441,14 +443,14 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
             plan = store.add_plan(ctx.user.id, body.session_id, document)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        return {"plan": plan}
+        return {"plan": attach_srs_progress(services, ctx, plan)}
 
     @router.get("/plans/{plan_id}")
     def get_plan(plan_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
         plan = store.plan(ctx.user.id, plan_id)
         if plan is None:
             raise HTTPException(404, "План не найден")
-        return {"plan": plan}
+        return {"plan": attach_srs_progress(services, ctx, plan)}
 
     @router.put("/plans/{plan_id}/tasks/{task_id}")
     def update_plan_task(plan_id: str, task_id: str, body: PlanTaskInput,

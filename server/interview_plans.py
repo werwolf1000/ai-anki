@@ -101,3 +101,24 @@ def build_plan(services, session: dict, profession: dict, *, days: int,
             "target_date": target_date, "start_date": start_date.isoformat(), "tasks": tasks,
             "gap_count": len(gaps), "completed_count": 0,
             "note": "План составлен по проверенным ответам. Открытие урока или колоды не отмечает задачу выполненной автоматически."}
+
+
+def attach_srs_progress(services, ctx, plan: dict, cache: dict | None = None) -> dict:
+    """Add current card counts to a response without storing stale progress in the plan."""
+    if not hasattr(services, "deck_topics"):
+        return plan
+    if cache is None:
+        cache = {}
+    for task in plan["tasks"]:
+        deck_id, lesson = task.get("deck_id"), task.get("lesson")
+        if not deck_id or not lesson:
+            continue
+        if deck_id not in cache:
+            try:
+                cache[deck_id] = {topic["name"]: topic for topic in services.deck_topics(ctx, deck_id)["topics"]}
+            except ValueError:
+                cache[deck_id] = {}
+        topic = cache[deck_id].get(lesson)
+        if topic:
+            task["srs_state"] = {key: topic[key] for key in ("total", "due", "new", "weak")}
+    return plan
