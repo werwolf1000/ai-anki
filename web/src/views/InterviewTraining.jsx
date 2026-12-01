@@ -40,6 +40,9 @@ export default function InterviewTraining({ navigate, user, config }) {
   const [run, setRun] = useState(null);
   const [selectedGoal, setSelectedGoal] = useState("");
   const [includePractice, setIncludePractice] = useState(false);
+  const [trainingFormat, setTrainingFormat] = useState("full");
+  const [feedbackMode, setFeedbackMode] = useState("training");
+  const [selectedSections, setSelectedSections] = useState([]);
   const [starting, setStarting] = useState(false);
   const [planToOpen, setPlanToOpen] = useState(null);
   const toast = useToast();
@@ -78,7 +81,10 @@ export default function InterviewTraining({ navigate, user, config }) {
     setStarting(true);
     setError("");
     try {
-      const result = await api("/api/interview-training/sessions", { method: "POST", body: { goal_id: goalId, include_practice: includePractice } });
+      const result = await api("/api/interview-training/sessions", { method: "POST", body: {
+        goal_id: goalId, include_practice: includePractice, format: trainingFormat,
+        feedback_mode: feedbackMode, sections: selectedSections,
+      } });
       setRun(result.session);
       setTab("run");
     } catch (e) { setError(e.message); }
@@ -193,6 +199,12 @@ export default function InterviewTraining({ navigate, user, config }) {
         className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white">
         {goals.map((goal) => <option key={goal.id} value={goal.id}>{goal.position || professions.find((p) => p.id === goal.profession_id)?.title} · {goal.grade}</option>)}</select></label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includePractice} onChange={(e) => setIncludePractice(e.target.checked)} />Добавить задачу с кодом, если она есть в треке</label>
+        <div className="grid gap-3 sm:grid-cols-2"><label className="text-sm text-zinc-300">Длина собеседования<select value={trainingFormat} onChange={(e) => setTrainingFormat(e.target.value)} className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white">
+          <option value="full">Полное</option><option value="express">Экспресс, до 3 вопросов</option></select></label>
+          <label className="text-sm text-zinc-300">Обратная связь<select value={feedbackMode} onChange={(e) => setFeedbackMode(e.target.value)} className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white">
+            <option value="training">После каждого ответа</option><option value="realistic">После завершения</option></select></label></div>
+        <fieldset className="space-y-2"><legend className="text-sm text-zinc-300">Выбранные секции (пусто — все)</legend><div className="flex flex-wrap gap-x-4 gap-y-2">{[["hr", "HR"], ["technical", "Техническая"], ["practice", "Код"], ["algorithm", "Алгоритмы"], ["debug", "Отладка"], ["review", "Code Review"], ["design", "System Design"]].map(([kind, label]) =>
+          <label key={kind} className="flex items-center gap-1 text-sm"><input type="checkbox" checked={selectedSections.includes(kind)} onChange={(e) => setSelectedSections((current) => e.target.checked ? [...current, kind] : current.filter((item) => item !== kind))} />{label}</label>)}</div></fieldset>
         <p className="text-sm text-zinc-400">Сценарий использует требования уже загруженных вакансий и вопросы учебного трека. При отсутствии вакансий тренировка всё равно доступна.</p>
         <button className="btn-primary" disabled={starting} onClick={() => startTraining(selectedGoal || goals[0].id)}>{starting ? "Готовим вопросы…" : "Начать тренировку"}</button></>
         : <><p className="text-sm text-zinc-400">Сначала создайте карьерную цель.</p><button className="btn-primary" onClick={() => setTab("goals")}>Добавить цель</button></>}</section>

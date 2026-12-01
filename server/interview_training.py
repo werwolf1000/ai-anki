@@ -67,6 +67,10 @@ class CareerGoalInput(BaseModel):
 class SessionStartInput(BaseModel):
     goal_id: str = Field(min_length=1, max_length=100)
     include_practice: bool = False
+    format: Literal["full", "express"] = "full"
+    feedback_mode: Literal["training", "realistic"] = "training"
+    sections: list[Literal["hr", "technical", "practice", "algorithm", "debug", "review", "design"]] = Field(
+        default_factory=list, max_length=7)
 
 
 class TrainingAnswerInput(BaseModel):
@@ -519,7 +523,9 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
             document = build_scenario(services, ctx, profession, goal,
                                       store.vacancies(ctx.user.id, profession["id"]),
                                       question_bank=store.questions(ctx.user.id, profession["id"]),
-                                      include_practice=body.include_practice)
+                                      include_practice=body.include_practice or "practice" in body.sections,
+                                      format=body.format, sections=body.sections,
+                                      feedback_mode=body.feedback_mode)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         except Exception as exc:  # noqa: BLE001

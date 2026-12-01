@@ -112,7 +112,8 @@ def _ai_questions(services, ctx, profession: dict, goal: dict, vacancies: list[d
 
 def build_scenario(services, ctx, profession: dict, goal: dict,
                    vacancies: list[dict], *, question_bank: list[dict] | None = None,
-                   include_practice: bool = False) -> dict:
+                   include_practice: bool = False, format: str = "full",
+                   sections: list[str] | None = None, feedback_mode: str = "training") -> dict:
     relevant = relevant_vacancies(goal, vacancies)
     signal = salary_signal(goal, relevant)
     bank = [q for q in (question_bank or []) if (not q["grade"] or q["grade"] == goal["grade"])
@@ -166,11 +167,28 @@ def build_scenario(services, ctx, profession: dict, goal: dict,
         questions.append({"kind": "practice", "topic": card.topic or "Live Coding", "card": asdict(card)})
     if not questions or len(selected) + len(selected_bank) < 1:
         raise ValueError("Для этой профессии пока нет проверяемых технических вопросов.")
+    if sections:
+        questions = [question for question in questions if question["kind"] in sections]
+    if format == "express":
+        questions = questions[:3]
+    if not questions:
+        raise ValueError("Для выбранных секций пока нет вопросов")
     for question in questions:
         question.update({"answer": None, "score": None, "feedback": None})
+    stages = []
+    for kind in dict.fromkeys(question["kind"] for question in questions):
+        selected_questions = [question for question in questions if question["kind"] == kind]
+        stages.append({"kind": kind, "question_count": len(selected_questions),
+                       "minutes": len(selected_questions) * (25 if kind == "practice" else 10),
+                       "competencies": list(dict.fromkeys(question["topic"] for question in selected_questions)),
+                       "passing_score": 60})
     session_goal = {key: goal.get(key) for key in SESSION_GOAL_FIELDS}
     return {"version": 1, "profession_id": profession["id"], "profession_title": profession["title"],
             "goal": session_goal, "market_sample_size": len(relevant), "salary_signal": signal,
+            "format": format, "feedback_mode": feedback_mode,
+            "scenario_plan": {"stages": stages, "estimated_minutes": sum(stage["minutes"] for stage in stages),
+                              "basis": "Вопросы учебного трека, личной базы и доступных вакансий; "
+                                       "сведения о процессе найма компании не предполагаются."},
             "source_urls": list(dict.fromkeys([v["url"] for v in relevant if v.get("url")]
                                                + [q["source_url"] for q in questions if q.get("source_url")]))[:10],
             "questions": questions, "index": 0, "status": "active", "report": None}
@@ -216,11 +234,15 @@ def public_session(session: dict) -> dict:
     return {"id": session["id"], "goal_id": session["goal_id"], "revision": session["revision"],
             "started_at": session["started_at"], "updated_at": session["updated_at"],
             "status": session["status"], "profession_title": session["profession_title"],
+            "format": session.get("format", "full"), "feedback_mode": session.get("feedback_mode", "training"),
+            "scenario_plan": session.get("scenario_plan"),
             "goal": {key: goal.get(key) for key in SESSION_GOAL_FIELDS},
             "market_sample_size": session["market_sample_size"], "salary_signal": session["salary_signal"],
             "source_urls": session["source_urls"], "index": index, "total": len(questions),
             "current_question": current,
             "answers": [{"kind": q["kind"], "topic": q["topic"], "question": q["card"]["question"],
-                         "answer": q["answer"], "score": q["score"], "feedback": q["feedback"]}
+                         "answer": q["answer"],
+                         "score": q["score"] if session.get("feedback_mode") != "realistic" or session["status"] == "completed" else None,
+                         "feedback": q["feedback"] if session.get("feedback_mode") != "realistic" or session["status"] == "completed" else None}
                         for q in questions if q["answer"] is not None],
             "report": session.get("report")}

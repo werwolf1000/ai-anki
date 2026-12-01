@@ -83,13 +83,18 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
         <h2 className="text-xl font-bold">{session.profession_title}</h2>
         <p className="text-sm text-zinc-400">{session.goal.grade} · {session.goal.position || "Тренировочное собеседование"}</p></div></div>
       <p className="mt-3 text-sm text-zinc-300">{session.salary_signal.note} Выборка: {session.salary_signal.sample_size} сопоставимых вакансий.</p>
+      {session.scenario_plan && <details className="mt-3 rounded-xl border border-white/10 p-3 text-sm" open={session.index === 0 ? true : undefined}>
+        <summary className="cursor-pointer font-medium">План собеседования · {session.scenario_plan.estimated_minutes} минут · {session.feedback_mode === "realistic" ? "оценка в конце" : "обратная связь после ответа"}</summary>
+        <p className="mt-2 text-xs text-zinc-400">{session.scenario_plan.basis}</p>
+        <div className="mt-2 space-y-1">{session.scenario_plan.stages.map((stage) => <p key={stage.kind} className="text-zinc-300">
+          {stage.kind}: {stage.question_count} вопрос(ов), ~{stage.minutes} минут · темы: {stage.competencies.join(", ")} · порог {stage.passing_score}/100</p>)}</div></details>}
       <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-white/5"><div className="h-full bg-violet-400 transition-all" style={{ width: `${100 * session.index / session.total}%` }} /></div>
       <p className="mt-2 text-xs text-zinc-500">{session.status === "completed" ? "Завершено" : `Вопрос ${session.index + 1} из ${session.total}`}</p>
     </header>
     <div className="space-y-4">{session.answers.map((item, index) => <div key={index} className="space-y-2">
       <div className="rounded-2xl border border-white/10 bg-ink-900 p-4"><div className="mb-2 text-xs uppercase text-violet-300">{item.kind} · {item.topic}</div><RichText text={item.question} /></div>
       <div className="ml-auto max-w-[90%] rounded-2xl bg-violet-600/25 p-4 text-sm whitespace-pre-wrap">{item.answer}</div>
-      <div className="rounded-xl border border-white/10 bg-ink-900 p-4 text-sm text-zinc-300"><b className="text-white">Оценка {item.score}/100.</b> {item.feedback}</div>
+      {item.score != null && <div className="rounded-xl border border-white/10 bg-ink-900 p-4 text-sm text-zinc-300"><b className="text-white">Оценка {item.score}/100.</b> {item.feedback}</div>}
     </div>)}</div>
     {session.status === "completed" ? <section className="space-y-4 rounded-2xl border border-white/10 bg-ink-900 p-5">
       <h3 className="text-xl font-semibold">Отчёт · {session.report.score}/100</h3>
@@ -115,7 +120,7 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
     </section> : <section className="space-y-3 rounded-2xl border border-violet-500/20 bg-ink-900 p-5">
       <div className="text-xs uppercase text-violet-300">{session.current_question.kind} · {session.current_question.topic}</div>
       <RichText text={session.current_question.question} codeLanguage={session.current_question.language} />
-      {session.current_question.source_url?.startsWith("https://") && <a href={session.current_question.source_url} target="_blank" rel="noopener noreferrer" className="text-xs text-violet-300">Источник вопроса</a>}
+      {session.feedback_mode !== "realistic" && session.current_question.source_url?.startsWith("https://") && <a href={session.current_question.source_url} target="_blank" rel="noopener noreferrer" className="text-xs text-violet-300">Источник вопроса</a>}
       {session.current_question.needs_code ? <Suspense fallback={<Spinner className="h-6 w-6" />}>
         <CodeEditor key={session.current_question.index} value={answer} onChange={setAnswer}
           language={session.current_question.language || "python"} theme={config?.code_editor_theme || "dark"}

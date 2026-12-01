@@ -8,7 +8,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from server.interview_scenarios import build_scenario, salary_signal, relevant_vacancies
+from server.interview_scenarios import build_scenario, public_session, salary_signal, relevant_vacancies
 from server.interview_plans import build_plan
 from server.syllabus import get_syllabus
 from server.interview_training import build_router
@@ -50,6 +50,25 @@ class InterviewScenarioTest(unittest.TestCase):
                                    "desired_salary": None, "target_company": ""}, [], question_bank=bank)
         self.assertEqual(len(scenario["questions"]), 5)
         self.assertEqual(sum(q.get("source_kind") == "manual" for q in scenario["questions"]), 3)
+
+    def test_express_and_realistic_modes_keep_feedback_until_completion(self):
+        goal = {"grade": "Junior", "region": "", "currency": "RUR", "desired_salary": None,
+                "target_company": ""}
+        scenario = build_scenario(SimpleNamespace(root=ROOT), None,
+                                  {"id": "track:python", "title": "Python-разработчик", "track_id": "python"},
+                                  goal, [], format="express", feedback_mode="realistic")
+        self.assertEqual(len(scenario["questions"]), 3)
+        self.assertEqual(sum(stage["question_count"] for stage in scenario["scenario_plan"]["stages"]), 3)
+        scenario.update(id="session", goal_id="goal", revision=0, started_at="today", updated_at="today")
+        scenario["questions"][0].update(answer="Ответ", score=80, feedback="Подробная оценка")
+        scenario["index"] = 1
+        self.assertIsNone(public_session(scenario)["answers"][0]["feedback"])
+        scenario["status"] = "completed"
+        self.assertEqual(public_session(scenario)["answers"][0]["feedback"], "Подробная оценка")
+        hr_only = build_scenario(SimpleNamespace(root=ROOT), None,
+                                 {"id": "track:python", "title": "Python-разработчик", "track_id": "python"},
+                                 goal, [], sections=["hr"])
+        self.assertTrue(all(item["kind"] == "hr" for item in hr_only["questions"]))
 
     def test_resume_is_not_copied_into_sessions_and_legacy_snapshots_are_cleaned(self):
         with TemporaryDirectory() as temp:
