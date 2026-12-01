@@ -288,12 +288,15 @@ class InterviewScenarioTest(unittest.TestCase):
 
             def __init__(self):
                 self.sent = None
+                self.passed = True
 
             def request(self, method, _path, body=None):
                 if method == "POST":
                     self.sent = body
                     return {"id": "remote-check"}
-                return {"status": "succeeded", "output": "hidden test details", "exit_code": 0, "passed": True}
+                return {"status": "succeeded" if self.passed else "failed",
+                        "output": "hidden test details", "exit_code": 0 if self.passed else 1,
+                        "passed": self.passed}
 
         with TemporaryDirectory() as temp:
             store = InterviewTrainingStore(Path(temp) / "training.db", ROOT / "decks" / "tracks.json")
@@ -337,6 +340,20 @@ class InterviewScenarioTest(unittest.TestCase):
                                        json={"answer": code}).json()["session"]
                 self.assertEqual(finished["status"], "completed")
                 self.assertEqual(finished["report"]["questions"][-1]["run"]["output"], "hidden test details")
+                self.assertIn("тесты пройдены", finished["report"]["questions"][-1]["feedback"])
+                worker.passed = False
+                second = client.post("/api/interview-training/sessions", json={
+                    "goal_id": goal["id"], "include_practice": True}).json()["session"]
+                while second["status"] == "active" and not second["current_question"]["needs_code"]:
+                    second = client.post(f"/api/interview-training/sessions/{second['id']}/answers",
+                                         json={"answer": "Мой ответ"}).json()["session"]
+                failed_run = client.post(f"/api/interview-training/sessions/{second['id']}/code-runs",
+                                         json={"code": code}).json()["run"]
+                client.get(f"/api/interview-training/code-runs/{failed_run['id']}")
+                failed = client.post(f"/api/interview-training/sessions/{second['id']}/answers",
+                                     json={"answer": code}).json()["session"]
+                self.assertLessEqual(failed["report"]["questions"][-1]["score"], 59)
+                self.assertIn("не пройдены", failed["report"]["questions"][-1]["feedback"])
             finally:
                 store.db.close()
 

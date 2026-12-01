@@ -646,8 +646,20 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
             raise HTTPException(502, "Модель не смогла оценить ответ. Ответ не сохранён, повторите отправку.") from exc
         question["answer"] = answer
         question["raw_transcript"] = body.raw_transcript.strip() or None
-        question["score"] = max(0, min(100, int(review.score)))
-        question["feedback"] = str(review.feedback)[:8000]
+        score = max(0, min(100, int(review.score)))
+        feedback = str(review.feedback)[:7800]
+        if question.get("checks"):
+            result = run["result"] if run and run["code"] == answer else None
+            if result and result.get("exit_code") is not None:
+                if result.get("passed"):
+                    feedback += " Автоматические тесты пройдены."
+                else:
+                    score = min(score, 59)
+                    feedback += " Автоматические тесты не пройдены."
+            else:
+                feedback += " Автоматические тесты не запускались."
+        question["score"] = score
+        question["feedback"] = feedback[:8000]
         if run and run["code"] == answer and run["status"] in ("succeeded", "failed", "cancelled"):
             question["run"] = run["result"]
         session["index"] += 1
