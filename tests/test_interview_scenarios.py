@@ -82,6 +82,19 @@ class InterviewScenarioTest(unittest.TestCase):
         self.assertTrue(all(item["topic"] == focus for item in retake["questions"]))
         self.assertIn(focus, retake["scenario_plan"]["basis"])
 
+    def test_company_stages_are_shown_only_when_profile_contains_source_data(self):
+        profession = {"id": "track:python", "title": "Python-разработчик", "track_id": "python"}
+        goal = {"grade": "Junior", "region": "", "currency": "RUR", "desired_salary": None,
+                "target_company": "Example"}
+        profile = {"name": "Example", "stages": ["HR", "Технический этап"],
+                   "source_kind": "employer", "source_url": "https://example.org/careers"}
+        scenario = build_scenario(SimpleNamespace(root=ROOT), None, profession, goal, [], company_profile=profile)
+        self.assertEqual(scenario["scenario_plan"]["company_context"]["stages"], profile["stages"])
+        self.assertEqual(scenario["scenario_plan"]["company_context"]["source_url"], profile["source_url"])
+        empty = build_scenario(SimpleNamespace(root=ROOT), None, profession, goal, [],
+                               company_profile={"name": "Example", "stages": []})
+        self.assertIsNone(empty["scenario_plan"]["company_context"])
+
     def test_resume_is_not_copied_into_sessions_and_legacy_snapshots_are_cleaned(self):
         with TemporaryDirectory() as temp:
             path = Path(temp) / "training.db"

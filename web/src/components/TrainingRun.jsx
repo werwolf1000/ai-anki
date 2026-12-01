@@ -88,6 +88,10 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
       {session.scenario_plan && <details className="mt-3 rounded-xl border border-white/10 p-3 text-sm" open={session.index === 0 ? true : undefined}>
         <summary className="cursor-pointer font-medium">План собеседования · {session.scenario_plan.estimated_minutes} минут · {session.feedback_mode === "realistic" ? "оценка в конце" : "обратная связь после ответа"}</summary>
         <p className="mt-2 text-xs text-zinc-400">{session.scenario_plan.basis}</p>
+        {session.scenario_plan.company_context && <div className="mt-2 rounded-lg bg-white/5 p-3 text-xs text-zinc-300">
+          <b>Профиль компании «{session.scenario_plan.company_context.name}»</b> · этапы из сохранённого источника: {session.scenario_plan.company_context.stages.join(" → ")}.
+          {session.scenario_plan.company_context.source_url?.startsWith("https://") && <a href={session.scenario_plan.company_context.source_url} target="_blank" rel="noopener noreferrer" className="ml-2 text-violet-300">Проверить источник</a>}
+        </div>}
         <div className="mt-2 space-y-1">{session.scenario_plan.stages.map((stage) => <p key={stage.kind} className="text-zinc-300">
           {stage.kind}: {stage.question_count} вопрос(ов), ~{stage.minutes} минут · темы: {stage.competencies.join(", ")} · порог {stage.passing_score}/100</p>)}</div></details>}
       <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-white/5"><div className="h-full bg-violet-400 transition-all" style={{ width: `${100 * session.index / session.total}%` }} /></div>

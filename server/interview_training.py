@@ -556,6 +556,8 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         profession = store.get_profession(ctx.user.id, goal["profession_id"])
         if profession is None:
             raise HTTPException(404, "Профессия не найдена")
+        company_profile = next((item for item in store.companies()
+                                if item["name"].casefold() == (goal.get("target_company") or "").casefold()), None)
         focus_topics = []
         if body.format == "weak_topics":
             completed = next((item for item in store.sessions(ctx.user.id, limit=1000)
@@ -575,7 +577,8 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
                                       format=body.format,
                                       sections=body.sections or (["hr"] if focus_topics == ["HR"] else []),
                                       feedback_mode=body.feedback_mode, focus_topics=focus_topics,
-                                      question_client_factory=lambda: role_client(ctx, "scenario_provider"))
+                                      question_client_factory=lambda: role_client(ctx, "scenario_provider"),
+                                      company_profile=company_profile)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         except Exception as exc:  # noqa: BLE001

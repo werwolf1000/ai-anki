@@ -115,7 +115,8 @@ def build_scenario(services, ctx, profession: dict, goal: dict,
                    vacancies: list[dict], *, question_bank: list[dict] | None = None,
                    include_practice: bool = False, format: str = "full",
                    sections: list[str] | None = None, feedback_mode: str = "training",
-                   focus_topics: list[str] | None = None, question_client_factory=None) -> dict:
+                   focus_topics: list[str] | None = None, question_client_factory=None,
+                   company_profile: dict | None = None) -> dict:
     relevant = relevant_vacancies(goal, vacancies)
     signal = salary_signal(goal, relevant)
     bank = [q for q in (question_bank or []) if (not q["grade"] or q["grade"] == goal["grade"])
@@ -193,10 +194,16 @@ def build_scenario(services, ctx, profession: dict, goal: dict,
                        "competencies": list(dict.fromkeys(question["topic"] for question in selected_questions)),
                        "passing_score": 60})
     session_goal = {key: goal.get(key) for key in SESSION_GOAL_FIELDS}
+    company_context = None
+    if company_profile and company_profile.get("stages"):
+        company_context = {"name": company_profile["name"], "stages": company_profile["stages"][:12],
+                           "source_kind": company_profile.get("source_kind", "not_provided"),
+                           "source_url": company_profile.get("source_url", "")}
     return {"version": 1, "profession_id": profession["id"], "profession_title": profession["title"],
             "goal": session_goal, "market_sample_size": len(relevant), "salary_signal": signal,
             "format": format, "feedback_mode": feedback_mode, "focus_topics": focus_topics or [],
             "scenario_plan": {"stages": stages, "estimated_minutes": sum(stage["minutes"] for stage in stages),
+                              "company_context": company_context,
                               "basis": "Вопросы учебного трека, личной базы и доступных вакансий; "
                                        "сведения о процессе найма компании не предполагаются."
                                        + (" Фокус: " + ", ".join(focus_topics[:8]) + "." if focus_topics else "")},
