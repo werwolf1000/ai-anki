@@ -301,7 +301,7 @@ function Root() {
                     )}
                     {view === "decks" && <Decks decks={decks} reload={loadDecks} onStart={startStudy} onRead={openTextbook} route={route} navigate={navigate} />}
                     {view === "practice" && <Practice route={route} navigate={navigate} userId={user.id} config={config} />}
-                    {view === "interview-training" && <InterviewTraining navigate={navigate} user={user} />}
+                    {view === "interview-training" && <InterviewTraining navigate={navigate} user={user} config={config} />}
                     {view === "textbook" && (
                       <Textbook user={user} decks={decks} reloadDecks={loadDecks} onStart={startStudy} route={route} navigate={navigate} />
                     )}

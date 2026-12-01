@@ -5,7 +5,7 @@ import { Spinner, useToast } from "./ui";
 
 const GRADES = ["Intern", "Junior", "Junior+", "Middle", "Middle+", "Senior", "Lead"];
 const empty = (professionId = "") => ({ profession_id: professionId, position: "", grade: "Junior",
-  desired_salary: "", currency: "RUR", region: "", work_format: "", experience: "", tech_stack: "",
+  desired_salary: "", currency: "RUR", salary_gross: null, region: "", work_format: "", experience: "", tech_stack: "",
   english_level: "", target_company: "", vacancy_id: "", resume_text: "", projects: "", portfolio_url: "" });
 
 export default function CareerGoals({ professions, onStart }) {
@@ -71,6 +71,10 @@ export default function CareerGoals({ professions, onStart }) {
           {GRADES.map((grade) => <option key={grade}>{grade}</option>)}</select></label>
         {field("desired_salary", "Желаемая зарплата", "number", { min: 0 })}
         {field("currency", "Валюта (например, RUR)")}
+        <label className="block text-sm text-zinc-300">Зарплата до или после налога<select value={form.salary_gross == null ? "unknown" : form.salary_gross ? "gross" : "net"}
+          onChange={(e) => setForm((current) => ({ ...current, salary_gross: e.target.value === "unknown" ? null : e.target.value === "gross" }))}
+          className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white">
+          <option value="unknown">Не указано</option><option value="gross">До вычета налога</option><option value="net">После вычета налога</option></select></label>
         {field("region", "Регион")}
         {field("work_format", "Формат работы")}
         {field("experience", "Опыт работы")}

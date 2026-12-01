@@ -11,6 +11,9 @@ from pydantic import BaseModel, Field
 
 from server.interview_training_store import InterviewTrainingStore
 from server.job_market import HeadHunterSource, VacancySourceError, market_summary
+from server.interview_scenarios import build_report, build_scenario, public_session
+from server.interview_training_store import utc_now
+from app.deck import Card
 from server.services import AppServices, UserContext
 
 
@@ -39,6 +42,7 @@ class CareerGoalInput(BaseModel):
     grade: Literal["Intern", "Junior", "Junior+", "Middle", "Middle+", "Senior", "Lead"] = "Junior"
     desired_salary: int | None = Field(default=None, ge=0)
     currency: str = Field(default="RUR", max_length=10)
+    salary_gross: bool | None = None
     region: str = Field(default="", max_length=120)
     work_format: str = Field(default="", max_length=80)
     experience: str = Field(default="", max_length=1000)
@@ -49,6 +53,15 @@ class CareerGoalInput(BaseModel):
     resume_text: str = Field(default="", max_length=60000)
     projects: str = Field(default="", max_length=10000)
     portfolio_url: str = Field(default="", max_length=500)
+
+
+class SessionStartInput(BaseModel):
+    goal_id: str = Field(min_length=1, max_length=100)
+    include_practice: bool = False
+
+
+class TrainingAnswerInput(BaseModel):
+    answer: str = Field(min_length=1, max_length=12000)
 
 
 def build_router(services: AppServices, current_ctx: Callable[..., UserContext]) -> APIRouter:
@@ -151,6 +164,73 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
     def remove_goal(goal_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
         if not store.delete_goal(ctx.user.id, goal_id):
             raise HTTPException(404, "Карьерная цель не найдена")
+        return {"ok": True}
+
+    @router.get("/sessions")
+    def list_sessions(ctx: UserContext = Depends(current_ctx)) -> dict:
+        return {"sessions": [public_session(item) for item in store.sessions(ctx.user.id)]}
+
+    @router.post("/sessions", status_code=201)
+    def start_session(body: SessionStartInput, ctx: UserContext = Depends(current_ctx)) -> dict:
+        goal = store.goal(ctx.user.id, body.goal_id)
+        if goal is None:
+            raise HTTPException(404, "Карьерная цель не найдена")
+        profession = store.get_profession(ctx.user.id, goal["profession_id"])
+        if profession is None:
+            raise HTTPException(404, "Профессия не найдена")
+        try:
+            document = build_scenario(services, ctx, profession, goal,
+                                      store.vacancies(ctx.user.id, profession["id"]),
+                                      include_practice=body.include_practice)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(502, "Не удалось создать вопросы. Проверьте модель ИИ в настройках.") from exc
+        return {"session": public_session(store.add_session(ctx.user.id, goal["id"], document))}
+
+    @router.get("/sessions/{session_id}")
+    def get_session(session_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
+        session = store.session(ctx.user.id, session_id)
+        if session is None:
+            raise HTTPException(404, "Собеседование не найдено")
+        return {"session": public_session(session)}
+
+    @router.post("/sessions/{session_id}/answers")
+    def answer_session(session_id: str, body: TrainingAnswerInput,
+                       ctx: UserContext = Depends(current_ctx)) -> dict:
+        session = store.session(ctx.user.id, session_id)
+        if session is None:
+            raise HTTPException(404, "Собеседование не найдено")
+        if session["status"] != "active":
+            raise HTTPException(409, "Собеседование уже завершено")
+        answer = body.answer.strip()
+        if not answer:
+            raise HTTPException(422, "Введите ответ")
+        question = session["questions"][session["index"]]
+        try:
+            review = services.evaluator(ctx).evaluate(
+                Card(**question["card"]), answer, follow_ups_remaining=0,
+                deck_name=session["profession_title"])
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(502, "Модель не смогла оценить ответ. Ответ не сохранён, повторите отправку.") from exc
+        question["answer"] = answer
+        question["score"] = max(0, min(100, int(review.score)))
+        question["feedback"] = str(review.feedback)[:8000]
+        session["index"] += 1
+        if session["index"] >= len(session["questions"]):
+            session["status"] = "completed"
+            session["finished_at"] = utc_now()
+            session["report"] = build_report(session)
+        document = {key: value for key, value in session.items()
+                    if key not in ("id", "goal_id", "revision", "started_at", "updated_at")}
+        if not store.save_session(ctx.user.id, session_id, session["revision"], document):
+            raise HTTPException(409, "Ответ уже обработан в другой вкладке. Обновите собеседование.")
+        return get_session(session_id, ctx)
+
+    @router.delete("/sessions/{session_id}")
+    def remove_session(session_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
+        if not store.delete_session(ctx.user.id, session_id):
+            raise HTTPException(404, "Собеседование не найдено")
         return {"ok": True}
 
     @router.get("/market/{profession_id}")

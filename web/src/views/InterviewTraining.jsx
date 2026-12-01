@@ -3,6 +3,7 @@ import { BookOpenText, BriefcaseBusiness, ExternalLink, Pencil, Plus, RefreshCw,
 import { api } from "../lib/api";
 import { Spinner, useToast } from "../components/ui";
 import CareerGoals from "../components/CareerGoals";
+import TrainingRun from "../components/TrainingRun";
 
 const list = (value) => value.split(/[,\n]/).map((part) => part.trim()).filter(Boolean);
 const joined = (value) => (value || []).join(", ");
@@ -17,7 +18,7 @@ function professionForm(profession) {
   };
 }
 
-export default function InterviewTraining({ navigate, user }) {
+export default function InterviewTraining({ navigate, user, config }) {
   const [professions, setProfessions] = useState(null);
   const [tab, setTab] = useState("overview");
   const [editing, setEditing] = useState(null);
@@ -30,6 +31,12 @@ export default function InterviewTraining({ navigate, user }) {
   const [marketProfession, setMarketProfession] = useState("");
   const [settings, setSettings] = useState(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
+  const [goals, setGoals] = useState(null);
+  const [sessions, setSessions] = useState(null);
+  const [run, setRun] = useState(null);
+  const [selectedGoal, setSelectedGoal] = useState("");
+  const [includePractice, setIncludePractice] = useState(false);
+  const [starting, setStarting] = useState(false);
   const toast = useToast();
 
   const load = useCallback(async () => {
@@ -57,6 +64,35 @@ export default function InterviewTraining({ navigate, user }) {
     if (tab !== "settings" || !user?.is_admin) return;
     api("/api/interview-training/settings").then(setSettings).catch((e) => setError(e.message));
   }, [tab, user?.is_admin]);
+  useEffect(() => {
+    if (tab === "new") api("/api/interview-training/goals").then((result) => setGoals(result.goals)).catch((e) => setError(e.message));
+    if (tab === "history") api("/api/interview-training/sessions").then((result) => setSessions(result.sessions)).catch((e) => setError(e.message));
+  }, [tab]);
+
+  async function startTraining(goalId) {
+    setStarting(true);
+    setError("");
+    try {
+      const result = await api("/api/interview-training/sessions", { method: "POST", body: { goal_id: goalId, include_practice: includePractice } });
+      setRun(result.session);
+      setTab("run");
+    } catch (e) { setError(e.message); }
+    finally { setStarting(false); }
+  }
+
+  async function openTraining(id) {
+    try { setRun((await api(`/api/interview-training/sessions/${id}`)).session); setTab("run"); }
+    catch (e) { setError(e.message); }
+  }
+
+  async function deleteTraining(id) {
+    if (!window.confirm("Удалить эту тренировку и её ответы?")) return;
+    try {
+      await api(`/api/interview-training/sessions/${id}`, { method: "DELETE" });
+      setSessions((items) => items.filter((item) => item.id !== id));
+      toast("Тренировка удалена", "success");
+    } catch (e) { setError(e.message); }
+  }
 
   async function saveSettings(event) {
     event.preventDefault();
@@ -119,7 +155,7 @@ export default function InterviewTraining({ navigate, user }) {
     <header><h1 className="text-3xl font-extrabold tracking-tight">Собеседования</h1>
       <p className="mt-2 max-w-3xl text-sm text-zinc-400">Подготовка к трудоустройству по профессиям и требованиям работодателей.</p></header>
     <nav className="flex flex-wrap gap-2 border-b border-white/10 pb-3" aria-label="Разделы собеседований">
-      {[{ id: "overview", label: "Обзор" }, { id: "market", label: "Рынок труда" }, { id: "professions", label: "Профессии" }, { id: "goals", label: "Карьерные цели" }, ...(user?.is_admin ? [{ id: "settings", label: "Настройки модуля" }] : [])].map((item) =>
+      {[{ id: "overview", label: "Обзор" }, { id: "market", label: "Рынок труда" }, { id: "professions", label: "Профессии" }, { id: "goals", label: "Карьерные цели" }, { id: "new", label: "Новое собеседование" }, { id: "history", label: "История" }, ...(user?.is_admin ? [{ id: "settings", label: "Настройки модуля" }] : [])].map((item) =>
         <button key={item.id} className={tab === item.id ? "btn-primary" : "btn-ghost"} aria-current={tab === item.id ? "page" : undefined}
           onClick={() => { setTab(item.id); setEditing(null); setError(""); }}>{item.label}</button>)}
     </nav>
@@ -133,7 +169,25 @@ export default function InterviewTraining({ navigate, user }) {
         <h2 className="mt-4 text-xl font-semibold">Связь с обучением</h2>
         <p className="mt-2 text-sm text-zinc-400">Встроенные профессии связаны с учебниками и колодами AI Anki.</p>
         <button className="btn-ghost mt-5" onClick={() => navigate({ view: "tracks" })}>Открыть учебные треки</button></section>
-    </div> : tab === "goals" ? <CareerGoals professions={professions} /> : tab === "settings" ? !settings ? <Spinner className="h-6 w-6" /> : <form onSubmit={saveSettings} className="max-w-2xl space-y-4 rounded-2xl border border-white/10 bg-ink-900 p-5">
+    </div> : tab === "run" && run ? <TrainingRun session={run} onChange={setRun} onBack={() => setTab("history")} config={config} />
+    : tab === "goals" ? <CareerGoals professions={professions} onStart={(goal) => startTraining(goal.id)} />
+    : tab === "new" ? !goals ? <Spinner className="h-6 w-6" /> : <section className="max-w-2xl space-y-5 rounded-2xl border border-white/10 bg-ink-900 p-5">
+      <h2 className="text-xl font-semibold">Новое собеседование</h2>
+      {goals.length ? <><label className="block text-sm text-zinc-300">Карьерная цель<select value={selectedGoal || goals[0].id} onChange={(e) => setSelectedGoal(e.target.value)}
+        className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white">
+        {goals.map((goal) => <option key={goal.id} value={goal.id}>{goal.position || professions.find((p) => p.id === goal.profession_id)?.title} · {goal.grade}</option>)}</select></label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includePractice} onChange={(e) => setIncludePractice(e.target.checked)} />Добавить задачу с кодом, если она есть в треке</label>
+        <p className="text-sm text-zinc-400">Сценарий использует требования уже загруженных вакансий и вопросы учебного трека. При отсутствии вакансий тренировка всё равно доступна.</p>
+        <button className="btn-primary" disabled={starting} onClick={() => startTraining(selectedGoal || goals[0].id)}>{starting ? "Готовим вопросы…" : "Начать тренировку"}</button></>
+        : <><p className="text-sm text-zinc-400">Сначала создайте карьерную цель.</p><button className="btn-primary" onClick={() => setTab("goals")}>Добавить цель</button></>}</section>
+    : tab === "history" ? !sessions ? <Spinner className="h-6 w-6" /> : <section className="space-y-4"><h2 className="text-xl font-semibold">История тренировок</h2>
+      {sessions.length ? sessions.map((item) => <article key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-ink-900 p-4">
+        <div><h3 className="font-semibold">{item.profession_title} · {item.goal.grade}</h3>
+          <p className="mt-1 text-sm text-zinc-400">{new Date(item.started_at).toLocaleString("ru-RU")} · {item.status === "completed" ? `Завершено · ${item.report.score}/100` : `Вопрос ${item.index + 1} из ${item.total}`}</p></div>
+        <div className="flex gap-2"><button className="btn-primary" onClick={() => openTraining(item.id)}>{item.status === "completed" ? "Отчёт" : "Продолжить"}</button>
+          <button className="btn-ghost" onClick={() => deleteTraining(item.id)}>Удалить</button></div></article>)
+        : <p className="rounded-xl border border-white/10 bg-ink-900 p-5 text-sm text-zinc-400">Тренировок пока нет.</p>}</section>
+    : tab === "settings" ? !settings ? <Spinner className="h-6 w-6" /> : <form onSubmit={saveSettings} className="max-w-2xl space-y-4 rounded-2xl border border-white/10 bg-ink-900 p-5">
       <h2 className="text-lg font-semibold">HeadHunter</h2>
       <p className="text-sm text-zinc-400">Данные загружаются через официальный API. Автоматическое обновление запускается при открытии рынка труда, если данные устарели.</p>
       <p className="text-sm text-zinc-400">Токен API: {settings.token_configured ? "задан на сервере" : "не задан; доступ зависит от публичных лимитов HeadHunter"}. Для настройки укажите переменные AI_ANKI_HH_TOKEN и AI_ANKI_HH_USER_AGENT на сервере.</p>
