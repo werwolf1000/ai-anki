@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Bot, Play, Send, Square } from "lucide-react";
+import { ArrowLeft, Bot, Play, Send, Square, Volume2, VolumeX } from "lucide-react";
 import { api } from "../lib/api";
 import { RichText } from "../lib/richtext";
 import { Spinner, useToast } from "./ui";
@@ -15,9 +15,23 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
   const [planDays, setPlanDays] = useState(14);
   const [planMinutes, setPlanMinutes] = useState(60);
   const [planDate, setPlanDate] = useState("");
+  const [speaking, setSpeaking] = useState(false);
   const endRef = useRef(null);
   const toast = useToast();
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [session.index]);
+  useEffect(() => () => { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); }, [session.current_question?.index]);
+
+  function speakQuestion() {
+    if (!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) return;
+    if (speaking) { window.speechSynthesis.cancel(); setSpeaking(false); return; }
+    const utterance = new window.SpeechSynthesisUtterance(session.current_question.question);
+    utterance.lang = "ru-RU";
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => setSpeaking(false);
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(utterance);
+    setSpeaking(true);
+  }
   useEffect(() => {
     if (!session.current_question?.needs_code) { setRun(null); return; }
     api(`/api/interview-training/sessions/${session.id}/code-runs/latest`)
@@ -112,7 +126,8 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
       {run && <div className="rounded-xl border border-white/10 bg-black/20 p-3 text-xs text-zinc-300">
         <div>Запуск: {run.status}{run.result?.exit_code != null ? ` · код завершения ${run.result.exit_code}` : ""}{run.code !== answer ? " · код изменён после запуска" : ""}</div>
         <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap">{run.result?.output || "Вывод пока пуст"}</pre></div>}
-      <div className="flex justify-end gap-2">{!session.current_question.needs_code && config?.asr_enabled &&
+      <div className="flex justify-end gap-2">{"speechSynthesis" in window && <button className="btn-ghost flex items-center gap-2" onClick={speakQuestion}>
+        {speaking ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />} {speaking ? "Остановить" : "Озвучить"}</button>}{!session.current_question.needs_code && config?.asr_enabled &&
         <VoiceButton disabled={busy} context={session.current_question.question} onText={(text) => setAnswer((value) => value ? `${value} ${text}` : text)} onStatus={(message, kind) => toast(message, kind)} />}
         {session.current_question.needs_code && (run && ["queued", "running"].includes(run.status) ?
           <button className="btn-ghost flex items-center gap-2" onClick={cancelRun}><Square className="h-4 w-4" /> Остановить</button> :

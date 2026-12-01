@@ -124,6 +124,10 @@ class InterviewScenarioTest(unittest.TestCase):
                                           json={"done": True})
                     self.assertEqual(updated.status_code, 200)
                     self.assertEqual(updated.json()["plan"]["completed_count"], 1)
+                    current.user.id = 2
+                    self.assertEqual(resumed.get("/api/interview-training/statistics").json()["completed_count"], 0)
+                    current.user.id = 1
+                    self.assertEqual(resumed.get("/api/interview-training/statistics").json()["completed_count"], 1)
                     self.assertEqual(resumed.delete(f"/api/interview-training/goals/{goal['id']}").status_code, 200)
                     self.assertEqual(resumed.get(f"/api/interview-training/sessions/{session_id}").status_code, 404)
                     self.assertEqual(resumed.get(f"/api/interview-training/plans/{plan['id']}").status_code, 404)

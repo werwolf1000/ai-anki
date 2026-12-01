@@ -17,6 +17,7 @@ from server.interview_training_store import utc_now
 from app.deck import Card
 from server.practice import WorkerClient
 from server.interview_plans import build_plan
+from server.interview_stats import training_statistics
 from server.services import AppServices, UserContext
 
 
@@ -274,6 +275,10 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
     @router.get("/plans")
     def plans(ctx: UserContext = Depends(current_ctx)) -> dict:
         return {"plans": store.plans(ctx.user.id)}
+
+    @router.get("/statistics")
+    def statistics(ctx: UserContext = Depends(current_ctx)) -> dict:
+        return training_statistics(store.sessions(ctx.user.id, limit=1000), store.plans(ctx.user.id))
 
     @router.post("/plans", status_code=201)
     def create_plan(body: PlanInput, ctx: UserContext = Depends(current_ctx)) -> dict:
