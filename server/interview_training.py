@@ -14,6 +14,7 @@ from server.job_market import HeadHunterSource, VacancySourceError, market_summa
 from server.interview_scenarios import build_report, build_scenario, public_session
 from server.interview_training_store import utc_now
 from app.deck import Card
+from server.practice import WorkerClient
 from server.services import AppServices, UserContext
 
 
@@ -64,10 +65,15 @@ class TrainingAnswerInput(BaseModel):
     answer: str = Field(min_length=1, max_length=12000)
 
 
+class CodeRunInput(BaseModel):
+    code: str = Field(min_length=1, max_length=12000)
+
+
 def build_router(services: AppServices, current_ctx: Callable[..., UserContext]) -> APIRouter:
     router = APIRouter(prefix="/api/interview-training", tags=["interview-training"])
     store = InterviewTrainingStore(services.data_dir / "interview_training.db", services.root / "decks" / "tracks.json")
     sources = {"hh": HeadHunterSource()}
+    worker = WorkerClient()
     refresh_lock = threading.Lock()
 
     def _perform_refresh(user_id: int, profession_id: str, profession: dict, refresh_id: str) -> str | None:
@@ -207,6 +213,13 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         if not answer:
             raise HTTPException(422, "Введите ответ")
         question = session["questions"][session["index"]]
+        run = None
+        if Card(**question["card"]).needs_code_editor:
+            run = store.latest_code_run(ctx.user.id, session_id, session["index"])
+            if run and run["code"] == answer and run["status"] in ("queued", "running"):
+                run = get_code_run(run["id"], ctx)["run"]
+            if run and run["code"] == answer and run["status"] in ("queued", "running"):
+                raise HTTPException(409, "Дождитесь завершения запуска кода или остановите его")
         try:
             review = services.evaluator(ctx).evaluate(
                 Card(**question["card"]), answer, follow_ups_remaining=0,
@@ -216,6 +229,8 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         question["answer"] = answer
         question["score"] = max(0, min(100, int(review.score)))
         question["feedback"] = str(review.feedback)[:8000]
+        if run and run["code"] == answer and run["status"] in ("succeeded", "failed", "cancelled"):
+            question["run"] = run["result"]
         session["index"] += 1
         if session["index"] >= len(session["questions"]):
             session["status"] = "completed"
@@ -232,6 +247,63 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         if not store.delete_session(ctx.user.id, session_id):
             raise HTTPException(404, "Собеседование не найдено")
         return {"ok": True}
+
+    @router.post("/sessions/{session_id}/code-runs", status_code=201)
+    def start_code_run(session_id: str, body: CodeRunInput, ctx: UserContext = Depends(current_ctx)) -> dict:
+        session = store.session(ctx.user.id, session_id)
+        if session is None:
+            raise HTTPException(404, "Собеседование не найдено")
+        if session["status"] != "active":
+            raise HTTPException(409, "Собеседование завершено")
+        card = Card(**session["questions"][session["index"]]["card"])
+        if not card.needs_code_editor:
+            raise HTTPException(422, "Текущий вопрос не содержит задачи с кодом")
+        language = (card.language or "").lower()
+        if language not in ("python", "php"):
+            raise HTTPException(422, "Для этого языка запуск пока недоступен")
+        if not worker.configured:
+            raise HTTPException(503, "Сервис изолированного запуска не подключён")
+        code = body.code.strip()
+        entrypoint = "main.php" if language == "php" else "main.py"
+        remote = worker.request("POST", "/jobs", {"runtime": language, "files": {entrypoint: code},
+                                                   "folders": [], "checks": "", "entrypoint": entrypoint,
+                                                   "action": "run", "step": 0})
+        try:
+            run = store.add_code_run(ctx.user.id, session_id, session["index"], code, remote["id"])
+        except Exception:
+            worker.request("DELETE", "/jobs/" + remote["id"])
+            raise
+        return {"run": run}
+
+    @router.get("/sessions/{session_id}/code-runs/latest")
+    def latest_code_run(session_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
+        session = store.session(ctx.user.id, session_id)
+        if session is None:
+            raise HTTPException(404, "Собеседование не найдено")
+        return {"run": store.latest_code_run(ctx.user.id, session_id, session["index"])}
+
+    @router.get("/code-runs/{run_id}")
+    def get_code_run(run_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
+        run = store.code_run(ctx.user.id, run_id)
+        if run is None:
+            raise HTTPException(404, "Запуск не найден")
+        if run["status"] in ("queued", "running"):
+            try:
+                result = worker.request("GET", "/jobs/" + run["remote_id"])
+            except HTTPException as exc:
+                result = {"status": "failed", "passed": False, "output": str(exc.detail)}
+            run = store.update_code_run(ctx.user.id, run_id, result)
+        return {"run": run}
+
+    @router.delete("/code-runs/{run_id}")
+    def cancel_code_run(run_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
+        run = store.code_run(ctx.user.id, run_id)
+        if run is None:
+            raise HTTPException(404, "Запуск не найден")
+        if run["status"] in ("queued", "running"):
+            result = worker.request("DELETE", "/jobs/" + run["remote_id"])
+            run = store.update_code_run(ctx.user.id, run_id, result)
+        return {"run": run}
 
     @router.get("/market/{profession_id}")
     def market(profession_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:

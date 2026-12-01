@@ -91,6 +91,64 @@ class InterviewScenarioTest(unittest.TestCase):
             finally:
                 store.db.close()
 
+    def test_code_is_sent_only_to_isolated_worker(self):
+        class FakeWorker:
+            configured = True
+
+            def __init__(self):
+                self.calls = []
+
+            def request(self, method, path, body=None):
+                self.calls.append((method, path, body))
+                if method == "POST":
+                    return {"id": "remote-1"}
+                return {"status": "succeeded", "output": "hello", "exit_code": 0, "passed": False}
+
+        with TemporaryDirectory() as temp:
+            store = InterviewTrainingStore(Path(temp) / "training.db", ROOT / "decks" / "tracks.json")
+            worker = FakeWorker()
+            current = SimpleNamespace(user=SimpleNamespace(id=1, is_admin=False))
+
+            def current_ctx():
+                return current
+
+            services = SimpleNamespace(root=ROOT, data_dir=Path(temp), evaluator=lambda _ctx:
+                                       SimpleNamespace(evaluate=lambda *args, **kwargs:
+                                                       SimpleNamespace(score=75, feedback="Проверено")))
+            app = FastAPI()
+            with patch("server.interview_training.InterviewTrainingStore", return_value=store), \
+                 patch("server.interview_training.WorkerClient", return_value=worker):
+                app.include_router(build_router(services, current_ctx))
+            client = TestClient(app)
+            try:
+                goal = client.post("/api/interview-training/goals", json={
+                    "profession_id": "track:python", "grade": "Junior"}).json()["goal"]
+                session = client.post("/api/interview-training/sessions", json={
+                    "goal_id": goal["id"], "include_practice": True}).json()["session"]
+                while session["status"] == "active" and not session["current_question"]["needs_code"]:
+                    session = client.post(f"/api/interview-training/sessions/{session['id']}/answers",
+                                          json={"answer": "Подробный ответ"}).json()["session"]
+                self.assertEqual(session["status"], "active")
+                current.user.id = 2
+                self.assertEqual(client.post(f"/api/interview-training/sessions/{session['id']}/code-runs",
+                                             json={"code": "print('hello')"}).status_code, 404)
+                current.user.id = 1
+                response = client.post(f"/api/interview-training/sessions/{session['id']}/code-runs",
+                                       json={"code": "print('hello')"})
+                self.assertEqual(response.status_code, 201)
+                run_id = response.json()["run"]["id"]
+                self.assertEqual(worker.calls[0][2]["files"], {"main.py": "print('hello')"})
+                result = client.get(f"/api/interview-training/code-runs/{run_id}")
+                self.assertEqual(result.json()["run"]["status"], "succeeded")
+                self.assertEqual(result.json()["run"]["result"]["output"], "hello")
+                answer = client.post(f"/api/interview-training/sessions/{session['id']}/answers",
+                                     json={"answer": "print('hello')"})
+                self.assertEqual(answer.status_code, 200)
+                saved = store.session(1, session["id"])
+                self.assertEqual(saved["questions"][session["index"]]["run"]["output"], "hello")
+            finally:
+                store.db.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -160,7 +160,8 @@ def build_report(document: dict) -> dict:
             "strengths": list(dict.fromkeys(strengths)), "gaps": list(dict.fromkeys(gaps)),
             "questions": [{"kind": q["kind"], "topic": q["topic"], "question": q["card"]["question"],
                            "reference": q["card"]["reference"], "answer": q["answer"],
-                           "score": q["score"], "feedback": q["feedback"]} for q in questions],
+                           "score": q["score"], "feedback": q["feedback"],
+                           "run": q.get("run")} for q in questions],
             "salary_signal": document["salary_signal"], "market_sample_size": document["market_sample_size"],
             "note": "Это учебная оценка ответов, не решение работодателя и не сертификационный экзамен."}
 

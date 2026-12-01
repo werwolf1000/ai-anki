@@ -100,6 +100,7 @@ class InterviewTrainingStoreTest(unittest.TestCase):
             db.execute("DROP TABLE interview_market_settings")
             db.execute("DROP TABLE career_goals")
             db.execute("DROP TABLE training_sessions")
+            db.execute("DROP TABLE training_code_runs")
             db.execute("PRAGMA user_version = 1")
             db.execute("INSERT INTO professions VALUES (?, ?, ?, ?, ?, ?, ?)",
                        ("custom:old", 3, None, "Старая профессия", '{"search_queries":["old"]}', "t", "t"))
@@ -107,7 +108,7 @@ class InterviewTrainingStoreTest(unittest.TestCase):
         self.addCleanup(migrated.db.close)
         self.assertEqual(migrated.get_profession(3, "custom:old")["title"], "Старая профессия")
         self.assertEqual(migrated.market_settings()["refresh_hours"], 24)
-        self.assertEqual(migrated.db.execute("PRAGMA user_version").fetchone()[0], 4)
+        self.assertEqual(migrated.db.execute("PRAGMA user_version").fetchone()[0], 5)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Bot, Send } from "lucide-react";
+import { ArrowLeft, Bot, Play, Send, Square } from "lucide-react";
 import { api } from "../lib/api";
 import { RichText } from "../lib/richtext";
 import { Spinner, useToast } from "./ui";
@@ -11,9 +11,38 @@ export default function TrainingRun({ session, onChange, onBack, config }) {
   const [answer, setAnswer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [run, setRun] = useState(null);
   const endRef = useRef(null);
   const toast = useToast();
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [session.index]);
+  useEffect(() => {
+    if (!session.current_question?.needs_code) { setRun(null); return; }
+    api(`/api/interview-training/sessions/${session.id}/code-runs/latest`)
+      .then((result) => { setRun(result.run); if (result.run) setAnswer(result.run.code); })
+      .catch((e) => setError(e.message));
+  }, [session.id, session.index, session.current_question?.needs_code]);
+  useEffect(() => {
+    if (!run || !["queued", "running"].includes(run.status)) return;
+    const timer = window.setTimeout(() => api(`/api/interview-training/code-runs/${run.id}`)
+      .then((result) => setRun(result.run)).catch((e) => setError(e.message)), 1500);
+    return () => window.clearTimeout(timer);
+  }, [run]);
+
+  async function runCode() {
+    if (!answer.trim()) return;
+    setError("");
+    try {
+      const result = await api(`/api/interview-training/sessions/${session.id}/code-runs`, {
+        method: "POST", body: { code: answer },
+      });
+      setRun(result.run);
+    } catch (e) { setError(e.message); }
+  }
+
+  async function cancelRun() {
+    try { setRun((await api(`/api/interview-training/code-runs/${run.id}`, { method: "DELETE" })).run); }
+    catch (e) { setError(e.message); }
+  }
 
   async function send() {
     if (!answer.trim() || busy) return;
@@ -57,7 +86,8 @@ export default function TrainingRun({ session, onChange, onBack, config }) {
       <details className="text-sm"><summary className="cursor-pointer text-violet-300">Разбор вопросов и ожидаемых ответов</summary>
         <div className="mt-3 space-y-3">{session.report.questions.map((item, index) => <div key={index} className="rounded-xl bg-white/5 p-3">
           <div className="font-semibold">{index + 1}. {item.question}</div><p className="mt-2 text-zinc-300">Ваш ответ: {item.answer}</p>
-          <p className="mt-2 text-zinc-400">Ожидаемые элементы: {item.reference}</p></div>)}</div></details>
+          <p className="mt-2 text-zinc-400">Ожидаемые элементы: {item.reference}</p>
+          {item.run && <pre className="mt-2 overflow-x-auto rounded-lg bg-black/30 p-2 text-xs">Запуск: {item.run.status}{item.run.exit_code != null ? ` · код ${item.run.exit_code}` : ""}{"\n"}{item.run.output || "Вывод пуст"}</pre>}</div>)}</div></details>
     </section> : <section className="space-y-3 rounded-2xl border border-violet-500/20 bg-ink-900 p-5">
       <div className="text-xs uppercase text-violet-300">{session.current_question.kind} · {session.current_question.topic}</div>
       <RichText text={session.current_question.question} codeLanguage={session.current_question.language} />
@@ -68,8 +98,14 @@ export default function TrainingRun({ session, onChange, onBack, config }) {
             onChange={(e) => setAnswer(e.target.value)} placeholder="Ответьте своими словами…"
             className="w-full resize-y rounded-xl border border-white/10 bg-ink-950 p-3 text-sm text-white outline-none focus:border-violet-400" />}
       {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
+      {run && <div className="rounded-xl border border-white/10 bg-black/20 p-3 text-xs text-zinc-300">
+        <div>Запуск: {run.status}{run.result?.exit_code != null ? ` · код завершения ${run.result.exit_code}` : ""}{run.code !== answer ? " · код изменён после запуска" : ""}</div>
+        <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap">{run.result?.output || "Вывод пока пуст"}</pre></div>}
       <div className="flex justify-end gap-2">{!session.current_question.needs_code && config?.asr_enabled &&
         <VoiceButton disabled={busy} context={session.current_question.question} onText={(text) => setAnswer((value) => value ? `${value} ${text}` : text)} onStatus={(message, kind) => toast(message, kind)} />}
+        {session.current_question.needs_code && (run && ["queued", "running"].includes(run.status) ?
+          <button className="btn-ghost flex items-center gap-2" onClick={cancelRun}><Square className="h-4 w-4" /> Остановить</button> :
+          <button className="btn-ghost flex items-center gap-2" disabled={!answer.trim() || busy} onClick={runCode}><Play className="h-4 w-4" /> Запустить код</button>)}
         <button className="btn-primary flex items-center gap-2" disabled={busy || !answer.trim()} onClick={send}>
           {busy ? <Spinner /> : <Send className="h-4 w-4" />} Ответить</button></div>
     </section>}

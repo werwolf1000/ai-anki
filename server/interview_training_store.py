@@ -94,11 +94,25 @@ class InterviewTrainingStore:
                 );
                 CREATE INDEX IF NOT EXISTS training_sessions_owner
                     ON training_sessions(user_id, updated_at);
+                CREATE TABLE IF NOT EXISTS training_code_runs (
+                    id TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    session_id TEXT NOT NULL,
+                    question_index INTEGER NOT NULL,
+                    code TEXT NOT NULL,
+                    remote_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    result TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS training_code_runs_owner
+                    ON training_code_runs(user_id, session_id, question_index, created_at);
             """)
             self.db.execute("""INSERT OR IGNORE INTO interview_market_settings VALUES (1, 1, 24, 40)""")
             self.db.execute("""UPDATE market_refreshes SET status='failed', finished_at=?,
                 error='Обновление прервано перезапуском сервера' WHERE status='running'""", (utc_now(),))
-            self.db.execute("PRAGMA user_version = 4")
+            self.db.execute("PRAGMA user_version = 5")
         self.sync_tracks(tracks_path)
 
     def sync_tracks(self, tracks_path: Path) -> None:
@@ -188,6 +202,8 @@ class InterviewTrainingStore:
                 self.db.execute("""DELETE FROM training_sessions WHERE user_id=? AND goal_id IN
                     (SELECT id FROM career_goals WHERE user_id=? AND profession_id=?)""",
                     (user_id, user_id, profession_id))
+                self.db.execute("""DELETE FROM training_code_runs WHERE user_id=? AND session_id NOT IN
+                    (SELECT id FROM training_sessions WHERE user_id=?)""", (user_id, user_id))
                 self.db.execute("DELETE FROM career_goals WHERE user_id=? AND profession_id=?", (user_id, profession_id))
         return cursor.rowcount > 0
 
@@ -288,6 +304,8 @@ class InterviewTrainingStore:
 
     def delete_goal(self, user_id: int, goal_id: str) -> bool:
         with self.lock, self.db:
+            self.db.execute("""DELETE FROM training_code_runs WHERE user_id=? AND session_id IN
+                (SELECT id FROM training_sessions WHERE user_id=? AND goal_id=?)""", (user_id, user_id, goal_id))
             self.db.execute("DELETE FROM training_sessions WHERE user_id=? AND goal_id=?", (user_id, goal_id))
             cursor = self.db.execute("DELETE FROM career_goals WHERE id=? AND user_id=?", (goal_id, user_id))
         return cursor.rowcount > 0
@@ -330,6 +348,45 @@ class InterviewTrainingStore:
 
     def delete_session(self, user_id: int, session_id: str) -> bool:
         with self.lock, self.db:
+            self.db.execute("DELETE FROM training_code_runs WHERE user_id=? AND session_id=?", (user_id, session_id))
             cursor = self.db.execute("DELETE FROM training_sessions WHERE user_id=? AND id=?",
                                      (user_id, session_id))
         return cursor.rowcount == 1
+
+    @staticmethod
+    def _run(row: sqlite3.Row) -> dict:
+        return {"id": row["id"], "session_id": row["session_id"], "question_index": row["question_index"],
+                "code": row["code"], "remote_id": row["remote_id"], "status": row["status"],
+                "result": json.loads(row["result"]), "created_at": row["created_at"],
+                "updated_at": row["updated_at"]}
+
+    def add_code_run(self, user_id: int, session_id: str, question_index: int, code: str,
+                     remote_id: str) -> dict:
+        if self.session(user_id, session_id) is None:
+            raise ValueError("Собеседование не найдено")
+        run_id, timestamp = secrets.token_hex(16), utc_now()
+        with self.lock, self.db:
+            self.db.execute("INSERT INTO training_code_runs VALUES (?,?,?,?,?,?,?,?,?,?)",
+                            (run_id, user_id, session_id, question_index, code, remote_id, "queued",
+                             json.dumps({"status": "queued"}), timestamp, timestamp))
+        return self.code_run(user_id, run_id)
+
+    def code_run(self, user_id: int, run_id: str) -> dict | None:
+        with self.lock:
+            row = self.db.execute("SELECT * FROM training_code_runs WHERE user_id=? AND id=?",
+                                  (user_id, run_id)).fetchone()
+        return self._run(row) if row else None
+
+    def latest_code_run(self, user_id: int, session_id: str, question_index: int) -> dict | None:
+        with self.lock:
+            row = self.db.execute("""SELECT * FROM training_code_runs WHERE user_id=? AND session_id=?
+                AND question_index=? ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+                (user_id, session_id, question_index)).fetchone()
+        return self._run(row) if row else None
+
+    def update_code_run(self, user_id: int, run_id: str, result: dict) -> dict | None:
+        with self.lock, self.db:
+            cursor = self.db.execute("""UPDATE training_code_runs SET status=?, result=?, updated_at=?
+                WHERE user_id=? AND id=?""", (result.get("status", "failed"), json.dumps(result, ensure_ascii=False),
+                                                utc_now(), user_id, run_id))
+        return self.code_run(user_id, run_id) if cursor.rowcount else None
