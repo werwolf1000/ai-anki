@@ -20,7 +20,7 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const endRef = useRef(null);
   const toast = useToast();
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [session.index]);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [session.index, session.current_question?.is_follow_up]);
   useEffect(() => () => { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); }, [session.current_question?.index]);
   useEffect(() => {
     if (!session.current_question?.started_at) return;
@@ -135,9 +135,10 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
           {item.source_url?.startsWith("https://") && <a href={item.source_url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-violet-300">Источник вопроса</a>}
           {item.run && <pre className="mt-2 overflow-x-auto rounded-lg bg-black/30 p-2 text-xs">Запуск: {item.run.status}{item.run.exit_code != null ? ` · код ${item.run.exit_code}` : ""}{item.has_checks ? ` · тесты ${item.run.passed ? "пройдены" : "не пройдены"}` : ""}{"\n"}{item.run.output || "Вывод пуст"}</pre>}</div>)}</div></details>
     </section> : <section className="space-y-3 rounded-2xl border border-violet-500/20 bg-ink-900 p-5">
-      <div className="flex flex-wrap justify-between gap-2 text-xs uppercase text-violet-300"><span>{session.current_question.kind} · {session.current_question.topic}</span>
+      <div className="flex flex-wrap justify-between gap-2 text-xs uppercase text-violet-300"><span>{session.current_question.is_follow_up ? "Уточнение" : session.current_question.kind} · {session.current_question.topic}</span>
         <span aria-live="off">Прошло {Math.floor(elapsedSeconds / 60)}:{String(elapsedSeconds % 60).padStart(2, "0")}</span></div>
       <RichText text={session.current_question.question} codeLanguage={session.current_question.language} />
+      {session.current_question.interim_feedback && <p className="rounded-xl bg-violet-400/5 p-3 text-sm text-zinc-300">{session.current_question.interim_feedback}</p>}
       {session.feedback_mode !== "realistic" && session.current_question.source_url?.startsWith("https://") && <a href={session.current_question.source_url} target="_blank" rel="noopener noreferrer" className="text-xs text-violet-300">Источник вопроса</a>}
       {session.current_question.needs_code ? <Suspense fallback={<Spinner className="h-6 w-6" />}>
         <CodeEditor key={session.current_question.index} value={answer} onChange={setAnswer}

@@ -629,23 +629,52 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         if not answer:
             raise HTTPException(422, "Введите ответ")
         question = session["questions"][session["index"]]
+        awaiting_follow_up = bool(question.get("awaiting_follow_up"))
         run = None
-        if Card(**question["card"]).needs_code_editor:
+        card = Card(**question["card"])
+        if card.needs_code_editor and not awaiting_follow_up:
             run = store.latest_code_run(ctx.user.id, session_id, session["index"])
             if run and run["code"] == answer and run["status"] in ("queued", "running"):
-                run = get_code_run(run["id"], ctx)["run"]
+                try:
+                    result = worker.request("GET", "/jobs/" + run["remote_id"])
+                except HTTPException as exc:
+                    result = {"status": "failed", "passed": False, "output": str(exc.detail)}
+                run = store.update_code_run(ctx.user.id, run["id"], result)
             if run and run["code"] == answer and run["status"] in ("queued", "running"):
                 raise HTTPException(409, "Дождитесь завершения запуска кода или остановите его")
         try:
             evaluator = (AnswerEvaluator(role_client(ctx, "evaluation_provider"))
                          if store.ai_settings()["evaluation_provider"] else services.evaluator(ctx))
             review = evaluator.evaluate(
-                Card(**question["card"]), answer, follow_ups_remaining=0,
+                card, answer,
+                [ChatMessage("user", question["answer"]), ChatMessage("assistant", question["follow_up"])]
+                if awaiting_follow_up else None,
+                is_follow_up=awaiting_follow_up,
+                follow_ups_remaining=0 if awaiting_follow_up or card.needs_code_editor else 1,
                 deck_name=session["profession_title"])
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(502, "Модель не смогла оценить ответ. Ответ не сохранён, повторите отправку.") from exc
-        question["answer"] = answer
-        question["raw_transcript"] = body.raw_transcript.strip() or None
+        follow_up = str(getattr(review, "follow_up", "") or "").strip()[:500]
+        if follow_up and not awaiting_follow_up and not card.needs_code_editor:
+            question["answer"] = answer
+            question["raw_transcript"] = body.raw_transcript.strip() or None
+            question["initial_feedback"] = str(review.feedback)[:4000]
+            question["feedback"] = question["initial_feedback"]
+            question["follow_up"] = follow_up
+            question["awaiting_follow_up"] = True
+            document = {key: value for key, value in session.items()
+                        if key not in ("id", "goal_id", "revision", "started_at", "updated_at")}
+            if not store.save_session(ctx.user.id, session_id, session["revision"], document):
+                raise HTTPException(409, "Ответ уже обработан в другой вкладке. Обновите собеседование.")
+            return get_session(session_id, ctx)
+        if awaiting_follow_up:
+            question["follow_up_answer"] = answer
+            question["follow_up_raw_transcript"] = body.raw_transcript.strip() or None
+            question["answer"] = f"{question['answer']}\nУточнение: {question['follow_up']}\nОтвет: {answer}"
+            question["awaiting_follow_up"] = False
+        else:
+            question["answer"] = answer
+            question["raw_transcript"] = body.raw_transcript.strip() or None
         score = max(0, min(100, int(review.score)))
         feedback = str(review.feedback)[:7800]
         if question.get("checks"):

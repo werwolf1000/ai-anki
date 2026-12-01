@@ -231,6 +231,9 @@ def build_report(document: dict) -> dict:
             "questions": [{"kind": q["kind"], "topic": q["topic"], "question": q["card"]["question"],
                            "reference": q["card"]["reference"], "answer": q["answer"],
                            "raw_transcript": q.get("raw_transcript"),
+                           "follow_up": q.get("follow_up"), "follow_up_answer": q.get("follow_up_answer"),
+                           "follow_up_raw_transcript": q.get("follow_up_raw_transcript"),
+                           "initial_feedback": q.get("initial_feedback"),
                            "score": q["score"], "feedback": q["feedback"],
                            "run": q.get("run"), "has_checks": bool(q.get("checks")),
                            "source_kind": q.get("source_kind", "anki_deck"),
@@ -247,10 +250,15 @@ def public_session(session: dict) -> dict:
         question = questions[index]
         card = Card(**question["card"])
         current = {"kind": question["kind"], "topic": question["topic"],
-                   "question": card.display_text(), "language": card.language,
-                   "needs_code": card.needs_code_editor, "index": index + 1,
+                   "question": question.get("follow_up") if question.get("awaiting_follow_up") else card.display_text(),
+                   "is_follow_up": bool(question.get("awaiting_follow_up")),
+                   "interim_feedback": (question.get("feedback") if session.get("feedback_mode") != "realistic"
+                                        and question.get("awaiting_follow_up") else None),
+                   "language": card.language,
+                   "needs_code": card.needs_code_editor and not question.get("awaiting_follow_up"), "index": index + 1,
                    "has_checks": bool(question.get("checks")),
-                   "started_at": session["started_at"] if index == 0 else session["updated_at"],
+                   "started_at": session["updated_at"] if index > 0 or question.get("awaiting_follow_up")
+                                 else session["started_at"],
                    "source_kind": question.get("source_kind", "anki_deck"),
                    "source_url": question.get("source_url", "")}
     goal = session["goal"]

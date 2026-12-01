@@ -95,6 +95,48 @@ class InterviewScenarioTest(unittest.TestCase):
                                company_profile={"name": "Example", "stages": []})
         self.assertIsNone(empty["scenario_plan"]["company_context"])
 
+    def test_follow_up_is_persisted_and_second_answer_is_evaluated_with_history(self):
+        class FakeEvaluator:
+            def __init__(self):
+                self.calls = []
+
+            def evaluate(self, _card, answer, history=None, **kwargs):
+                self.calls.append((answer, history, kwargs))
+                if not kwargs["is_follow_up"]:
+                    return SimpleNamespace(score=55, feedback="Уточните пример.",
+                                           follow_up="Какой был измеримый результат?")
+                return SimpleNamespace(score=82, feedback="Пример достаточен.", follow_up="")
+
+        with TemporaryDirectory() as temp:
+            store = InterviewTrainingStore(Path(temp) / "training.db", ROOT / "decks" / "tracks.json")
+            evaluator = FakeEvaluator()
+            ctx = SimpleNamespace(user=SimpleNamespace(id=1, is_admin=False))
+            services = SimpleNamespace(root=ROOT, data_dir=Path(temp), evaluator=lambda _ctx: evaluator)
+            app = FastAPI()
+            with patch("server.interview_training.InterviewTrainingStore", return_value=store):
+                app.include_router(build_router(services, lambda: ctx))
+            client = TestClient(app)
+            try:
+                goal = client.post("/api/interview-training/goals", json={
+                    "profession_id": "track:python", "grade": "Junior"}).json()["goal"]
+                session = client.post("/api/interview-training/sessions", json={"goal_id": goal["id"]}).json()["session"]
+                first = client.post(f"/api/interview-training/sessions/{session['id']}/answers",
+                                    json={"answer": "Я ускорил отчёт"}).json()["session"]
+                self.assertEqual(first["index"], 0)
+                self.assertTrue(first["current_question"]["is_follow_up"])
+                self.assertEqual(first["current_question"]["question"], "Какой был измеримый результат?")
+                self.assertEqual(first["current_question"]["interim_feedback"], "Уточните пример.")
+                self.assertTrue(store.session(1, session["id"])["questions"][0]["awaiting_follow_up"])
+                second = client.post(f"/api/interview-training/sessions/{session['id']}/answers",
+                                     json={"answer": "Время сократилось на 20%"}).json()["session"]
+                self.assertEqual(second["index"], 1)
+                self.assertEqual(second["answers"][0]["score"], 82)
+                self.assertIn("Время сократилось на 20%", second["answers"][0]["answer"])
+                self.assertEqual(evaluator.calls[1][1][0].content, "Я ускорил отчёт")
+                self.assertTrue(evaluator.calls[1][2]["is_follow_up"])
+            finally:
+                store.db.close()
+
     def test_resume_is_not_copied_into_sessions_and_legacy_snapshots_are_cleaned(self):
         with TemporaryDirectory() as temp:
             path = Path(temp) / "training.db"
