@@ -73,11 +73,20 @@ class InterviewTrainingStore:
                     refresh_hours INTEGER NOT NULL,
                     max_vacancies INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS career_goals (
+                    id TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    profession_id TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS career_goals_owner ON career_goals(user_id, updated_at);
             """)
             self.db.execute("""INSERT OR IGNORE INTO interview_market_settings VALUES (1, 1, 24, 40)""")
             self.db.execute("""UPDATE market_refreshes SET status='failed', finished_at=?,
                 error='Обновление прервано перезапуском сервера' WHERE status='running'""", (utc_now(),))
-            self.db.execute("PRAGMA user_version = 2")
+            self.db.execute("PRAGMA user_version = 3")
         self.sync_tracks(tracks_path)
 
     def sync_tracks(self, tracks_path: Path) -> None:
@@ -164,6 +173,7 @@ class InterviewTrainingStore:
             if cursor.rowcount:
                 self.db.execute("DELETE FROM market_vacancies WHERE user_id=? AND profession_id=?", (user_id, profession_id))
                 self.db.execute("DELETE FROM market_refreshes WHERE user_id=? AND profession_id=?", (user_id, profession_id))
+                self.db.execute("DELETE FROM career_goals WHERE user_id=? AND profession_id=?", (user_id, profession_id))
         return cursor.rowcount > 0
 
     def vacancies(self, user_id: int, profession_id: str) -> list[dict]:
@@ -224,3 +234,44 @@ class InterviewTrainingStore:
             self.db.execute("""UPDATE interview_market_settings SET enabled=?, refresh_hours=?,
                 max_vacancies=? WHERE id=1""", (int(enabled), refresh_hours, max_vacancies))
         return self.market_settings()
+
+    @staticmethod
+    def _goal(row: sqlite3.Row) -> dict:
+        return {"id": row["id"], "profession_id": row["profession_id"],
+                "created_at": row["created_at"], "updated_at": row["updated_at"],
+                **json.loads(row["payload"])}
+
+    def goals(self, user_id: int) -> list[dict]:
+        with self.lock:
+            rows = self.db.execute("SELECT * FROM career_goals WHERE user_id=? ORDER BY updated_at DESC",
+                                   (user_id,)).fetchall()
+        return [self._goal(row) for row in rows]
+
+    def goal(self, user_id: int, goal_id: str) -> dict | None:
+        with self.lock:
+            row = self.db.execute("SELECT * FROM career_goals WHERE id=? AND user_id=?",
+                                  (goal_id, user_id)).fetchone()
+        return self._goal(row) if row else None
+
+    def add_goal(self, user_id: int, profession_id: str, payload: dict) -> dict:
+        if self.get_profession(user_id, profession_id) is None:
+            raise ValueError("Профессия не найдена")
+        goal_id, timestamp = secrets.token_hex(12), utc_now()
+        with self.lock, self.db:
+            self.db.execute("INSERT INTO career_goals VALUES (?,?,?,?,?,?)",
+                            (goal_id, user_id, profession_id, json.dumps(payload, ensure_ascii=False), timestamp, timestamp))
+        return self.goal(user_id, goal_id)
+
+    def update_goal(self, user_id: int, goal_id: str, profession_id: str, payload: dict) -> dict | None:
+        if self.get_profession(user_id, profession_id) is None:
+            raise ValueError("Профессия не найдена")
+        with self.lock, self.db:
+            cursor = self.db.execute("""UPDATE career_goals SET profession_id=?, payload=?, updated_at=?
+                WHERE id=? AND user_id=?""", (profession_id, json.dumps(payload, ensure_ascii=False),
+                                              utc_now(), goal_id, user_id))
+        return self.goal(user_id, goal_id) if cursor.rowcount else None
+
+    def delete_goal(self, user_id: int, goal_id: str) -> bool:
+        with self.lock, self.db:
+            cursor = self.db.execute("DELETE FROM career_goals WHERE id=? AND user_id=?", (goal_id, user_id))
+        return cursor.rowcount > 0

@@ -69,11 +69,19 @@ class InterviewTrainingStoreTest(unittest.TestCase):
         created = client.post("/api/interview-training/professions", json={"title": "Аналитик"})
         self.assertEqual(created.status_code, 201)
         profession_id = created.json()["profession"]["id"]
+        goal = client.post("/api/interview-training/goals", json={
+            "profession_id": profession_id, "grade": "Junior", "desired_salary": 120000})
+        self.assertEqual(goal.status_code, 201)
+        goal_id = goal.json()["goal"]["id"]
         current.user.id = 2
         self.assertEqual(client.get(f"/api/interview-training/professions").status_code, 200)
         self.assertEqual(client.put(f"/api/interview-training/professions/{profession_id}",
                                     json={"title": "Чужая"}).status_code, 404)
         self.assertEqual(client.delete(f"/api/interview-training/professions/{profession_id}").status_code, 404)
+        self.assertEqual(client.get("/api/interview-training/goals").json()["goals"], [])
+        self.assertEqual(client.delete(f"/api/interview-training/goals/{goal_id}").status_code, 404)
+        self.assertEqual(client.post("/api/interview-training/goals", json={
+            "profession_id": profession_id}).status_code, 404)
         self.assertEqual(client.get("/api/interview-training/settings").status_code, 403)
         current.user.is_admin = True
         saved = client.put("/api/interview-training/settings", json={
@@ -90,6 +98,7 @@ class InterviewTrainingStoreTest(unittest.TestCase):
             db.execute("DROP TABLE market_vacancies")
             db.execute("DROP TABLE market_refreshes")
             db.execute("DROP TABLE interview_market_settings")
+            db.execute("DROP TABLE career_goals")
             db.execute("PRAGMA user_version = 1")
             db.execute("INSERT INTO professions VALUES (?, ?, ?, ?, ?, ?, ?)",
                        ("custom:old", 3, None, "Старая профессия", '{"search_queries":["old"]}', "t", "t"))
@@ -97,7 +106,7 @@ class InterviewTrainingStoreTest(unittest.TestCase):
         self.addCleanup(migrated.db.close)
         self.assertEqual(migrated.get_profession(3, "custom:old")["title"], "Старая профессия")
         self.assertEqual(migrated.market_settings()["refresh_hours"], 24)
-        self.assertEqual(migrated.db.execute("PRAGMA user_version").fetchone()[0], 2)
+        self.assertEqual(migrated.db.execute("PRAGMA user_version").fetchone()[0], 3)
 
 
 if __name__ == "__main__":

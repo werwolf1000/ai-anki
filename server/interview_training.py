@@ -1,7 +1,7 @@
 """Employment interview training API, separate from certification interviews."""
 from __future__ import annotations
 
-from typing import Callable
+from typing import Callable, Literal
 import threading
 import os
 from datetime import datetime, timedelta, timezone
@@ -31,6 +31,24 @@ class MarketSettingsInput(BaseModel):
     enabled: bool = True
     refresh_hours: int = Field(default=24, ge=1, le=168)
     max_vacancies: int = Field(default=40, ge=1, le=100)
+
+
+class CareerGoalInput(BaseModel):
+    profession_id: str = Field(min_length=1, max_length=100)
+    position: str = Field(default="", max_length=160)
+    grade: Literal["Intern", "Junior", "Junior+", "Middle", "Middle+", "Senior", "Lead"] = "Junior"
+    desired_salary: int | None = Field(default=None, ge=0)
+    currency: str = Field(default="RUR", max_length=10)
+    region: str = Field(default="", max_length=120)
+    work_format: str = Field(default="", max_length=80)
+    experience: str = Field(default="", max_length=1000)
+    tech_stack: list[str] = Field(default_factory=list, max_length=50)
+    english_level: str = Field(default="", max_length=50)
+    target_company: str = Field(default="", max_length=160)
+    vacancy_id: str = Field(default="", max_length=100)
+    resume_text: str = Field(default="", max_length=60000)
+    projects: str = Field(default="", max_length=10000)
+    portfolio_url: str = Field(default="", max_length=500)
 
 
 def build_router(services: AppServices, current_ctx: Callable[..., UserContext]) -> APIRouter:
@@ -104,6 +122,35 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
     def remove_profession(profession_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
         if not store.delete_profession(ctx.user.id, profession_id):
             raise HTTPException(404, "Личная профессия не найдена")
+        return {"ok": True}
+
+    @router.get("/goals")
+    def goals(ctx: UserContext = Depends(current_ctx)) -> dict:
+        return {"goals": store.goals(ctx.user.id)}
+
+    @router.post("/goals", status_code=201)
+    def create_goal(body: CareerGoalInput, ctx: UserContext = Depends(current_ctx)) -> dict:
+        try:
+            goal = store.add_goal(ctx.user.id, body.profession_id, body.model_dump(exclude={"profession_id"}))
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return {"goal": goal}
+
+    @router.put("/goals/{goal_id}")
+    def edit_goal(goal_id: str, body: CareerGoalInput, ctx: UserContext = Depends(current_ctx)) -> dict:
+        try:
+            goal = store.update_goal(ctx.user.id, goal_id, body.profession_id,
+                                     body.model_dump(exclude={"profession_id"}))
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        if goal is None:
+            raise HTTPException(404, "Карьерная цель не найдена")
+        return {"goal": goal}
+
+    @router.delete("/goals/{goal_id}")
+    def remove_goal(goal_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
+        if not store.delete_goal(ctx.user.id, goal_id):
+            raise HTTPException(404, "Карьерная цель не найдена")
         return {"ok": True}
 
     @router.get("/market/{profession_id}")
