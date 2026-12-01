@@ -519,6 +519,37 @@ class InterviewTrainingStore:
                              data["source_url"], data["license"], timestamp, timestamp))
         return self.question(owner_id or 0, question_id)
 
+    def import_questions(self, user_id: int, profession_id: str, rows: list[dict]) -> tuple[int, int]:
+        """Insert private questions atomically, skipping exact normalized duplicates."""
+        created = skipped = 0
+        timestamp = utc_now()
+        with self.lock, self.db:
+            existing = {" ".join(row[0].casefold().split()) for row in self.db.execute("""
+                SELECT question FROM interview_questions WHERE profession_id=?
+                AND (owner_id=? OR owner_id IS NULL)""", (profession_id, user_id))}
+            for data in rows:
+                key = " ".join(data["question"].casefold().split())
+                if key in existing:
+                    skipped += 1
+                    continue
+                existing.add(key)
+                self.db.execute("INSERT INTO interview_questions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                (secrets.token_hex(16), user_id, profession_id, data["company_name"], data["grade"],
+                                 data["section"], data["language"], data["question"], data["reference"],
+                                 data["source_kind"], data["source_url"], data["license"], timestamp, timestamp))
+                created += 1
+        return created, skipped
+
+    def update_question(self, user_id: int, question_id: str, is_admin: bool, data: dict) -> dict | None:
+        with self.lock, self.db:
+            cursor = self.db.execute("""UPDATE interview_questions SET company_name=?, grade=?, section=?,
+                language=?, question=?, reference=?, source_kind=?, source_url=?, license=?, updated_at=?
+                WHERE id=? AND profession_id=? AND (owner_id=? OR (owner_id IS NULL AND ?))""",
+                (data["company_name"], data["grade"], data["section"], data["language"], data["question"],
+                 data["reference"], data["source_kind"], data["source_url"], data["license"], utc_now(),
+                 question_id, data["profession_id"], user_id, int(is_admin)))
+        return self.question(user_id, question_id) if cursor.rowcount else None
+
     def delete_question(self, user_id: int, question_id: str, is_admin: bool) -> bool:
         with self.lock, self.db:
             cursor = self.db.execute("""DELETE FROM interview_questions WHERE id=?
