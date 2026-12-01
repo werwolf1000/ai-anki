@@ -8,7 +8,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from server.interview_scenarios import build_scenario, public_session, salary_signal, relevant_vacancies
+from server.interview_scenarios import build_report, build_scenario, public_session, salary_signal, relevant_vacancies
 from server.interview_plans import build_plan
 from server.syllabus import get_syllabus
 from server.interview_training import build_router
@@ -19,6 +19,20 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class InterviewScenarioTest(unittest.TestCase):
+    def test_report_matrix_only_claims_tested_competencies(self):
+        questions = []
+        for topic, score in (("SQL", 30), ("Python", 70), ("API", 90)):
+            questions.append({"kind": "technical", "topic": topic, "score": score,
+                              "card": {"question": f"Вопрос {topic}", "reference": f"Ответ {topic}"},
+                              "answer": "Мой ответ", "feedback": "Комментарий"})
+        report = build_report({"questions": questions, "salary_signal": {"sample_size": 0},
+                               "market_sample_size": 0})
+        self.assertEqual(report["score"], 63.3)
+        self.assertEqual(report["critical_gaps"], ["SQL"])
+        self.assertEqual(report["competency_matrix"][0]["gap"], 30)
+        self.assertEqual(report["confidence"], "низкая")
+        self.assertNotIn("фактического грейда", report["grade_alignment"])
+
     def test_plan_links_existing_lesson_and_decks(self):
         lesson = get_syllabus("pro_python").lesson_titles()[0]
         services = SimpleNamespace(

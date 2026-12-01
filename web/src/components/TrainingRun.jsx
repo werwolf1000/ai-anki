@@ -115,12 +115,18 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
     {session.status === "completed" ? <section className="space-y-4 rounded-2xl border border-white/10 bg-ink-900 p-5">
       <h3 className="text-xl font-semibold">Отчёт · {session.report.score}/100</h3>
       <p className="text-sm text-zinc-400">{session.report.note}</p>
+      {session.report.training_outcome && <div className="rounded-xl border border-violet-400/20 bg-violet-400/5 p-3 text-sm">
+        <b>{session.report.training_outcome}</b><p className="mt-1 text-zinc-300">{session.report.grade_alignment}</p>
+        <p className="mt-1 text-xs text-zinc-400">Надёжность учебной оценки: {session.report.confidence} · {session.report.question_count} вопрос(ов).</p></div>}
       <div className="grid gap-3 sm:grid-cols-3">{Object.entries(session.report.section_scores).map(([kind, score]) => <div key={kind} className="rounded-xl bg-white/5 p-3">
         <div className="text-xs text-zinc-400">{kind}</div><div className="mt-1 text-lg font-semibold">{score}/100</div></div>)}</div>
       <h4 className="font-semibold">Компетенции</h4>
-      <div className="space-y-2">{session.report.competencies.map((item) => <div key={item.name} className="flex justify-between gap-3 border-b border-white/5 pb-2 text-sm">
-        <span>{item.name}</span><span className="text-zinc-400">{item.score}/100 · {item.sample_size} вопрос(ов)</span></div>)}</div>
+      {session.report.competency_matrix ? <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-zinc-400"><tr><th className="p-2">Тема</th><th className="p-2">Результат</th><th className="p-2">Порог</th><th className="p-2">Пробел</th><th className="p-2">Приоритет</th></tr></thead>
+        <tbody>{session.report.competency_matrix.map((item) => <tr key={item.name} className="border-t border-white/5"><td className="p-2">{item.name}</td><td className="p-2">{item.observed_score}/100 · {item.sample_size} вопр.</td>
+          <td className="p-2">{item.required_score}</td><td className="p-2">{item.gap}</td><td className="p-2">{item.priority}</td></tr>)}</tbody></table></div>
+        : <div className="space-y-2">{session.report.competencies.map((item) => <div key={item.name} className="flex justify-between gap-3 border-b border-white/5 pb-2 text-sm"><span>{item.name}</span><span className="text-zinc-400">{item.score}/100 · {item.sample_size} вопрос(ов)</span></div>)}</div>}
       {session.report.gaps.length > 0 && <div><h4 className="font-semibold text-amber-300">Темы для подготовки</h4><p className="mt-1 text-sm text-zinc-300">{session.report.gaps.join(", ")}</p></div>}
+      {session.report.critical_gaps?.length > 0 && <p className="text-sm text-rose-300">Критичные пробелы в этой попытке: {session.report.critical_gaps.join(", ")}.</p>}
       <div className="space-y-3 rounded-xl border border-violet-400/20 bg-violet-400/5 p-4"><h4 className="font-semibold">Начать подготовку по результатам</h4>
         <div className="flex flex-wrap gap-3"><label className="text-sm">Срок<select value={planDays} onChange={(e) => setPlanDays(Number(e.target.value))} className="ml-2 rounded-lg border border-white/10 bg-ink-950 px-2 py-1">
           {[7, 14, 30, 60].map((days) => <option key={days} value={days}>{days} дней</option>)}</select></label>

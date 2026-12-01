@@ -223,7 +223,23 @@ def build_report(document: dict) -> dict:
         topics.setdefault(question["topic"], []).append(int(question["score"] or 0))
     strengths = [q["topic"] for q in questions if (q["score"] or 0) >= 75]
     gaps = [q["topic"] for q in questions if (q["score"] or 0) < 60]
-    return {"score": round(sum(scores) / len(scores), 1) if scores else 0,
+    score = round(sum(scores) / len(scores), 1) if scores else 0
+    matrix = []
+    for topic, values in topics.items():
+        observed = round(sum(values) / len(values), 1)
+        matrix.append({"name": topic, "required_score": 60, "observed_score": observed,
+                       "gap": max(0, round(60 - observed, 1)), "sample_size": len(values),
+                       "priority": "высокий" if observed < 40 else "средний" if observed < 60 else "низкий"})
+    matrix.sort(key=lambda item: (-item["gap"], item["name"]))
+    outcome = ("Готов к следующей тренировке" if score >= 75 else
+               "Нужна точечная подготовка" if score >= 60 else "Нужна дополнительная подготовка")
+    confidence = "низкая" if len(questions) < 5 else "ограниченная" if len(questions) < 10 else "умеренная"
+    return {"score": score, "training_outcome": outcome,
+            "grade_alignment": ("Ответы по проверенным темам соответствуют выбранному грейду" if score >= 75
+                                else "По проверенным темам есть пробелы для выбранного грейда"),
+            "confidence": confidence, "question_count": len(questions),
+            "critical_gaps": [item["name"] for item in matrix if item["observed_score"] < 40],
+            "competency_matrix": matrix,
             "section_scores": {key: round(sum(values) / len(values), 1) for key, values in sections.items()},
             "competencies": [{"name": topic, "score": round(sum(values) / len(values), 1),
                               "sample_size": len(values)} for topic, values in topics.items()],
@@ -239,7 +255,7 @@ def build_report(document: dict) -> dict:
                            "source_kind": q.get("source_kind", "anki_deck"),
                            "source_url": q.get("source_url", "")} for q in questions],
             "salary_signal": document["salary_signal"], "market_sample_size": document["market_sample_size"],
-            "note": "Это учебная оценка ответов, не решение работодателя и не сертификационный экзамен."}
+            "note": "Это учебная оценка ответов по ограниченной выборке вопросов, не решение работодателя, не оценка фактического грейда и не сертификационный экзамен."}
 
 
 def public_session(session: dict) -> dict:
