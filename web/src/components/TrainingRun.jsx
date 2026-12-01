@@ -17,10 +17,19 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
   const [planMinutes, setPlanMinutes] = useState(60);
   const [planDate, setPlanDate] = useState("");
   const [speaking, setSpeaking] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const endRef = useRef(null);
   const toast = useToast();
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [session.index]);
   useEffect(() => () => { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); }, [session.current_question?.index]);
+  useEffect(() => {
+    if (!session.current_question?.started_at) return;
+    const started = new Date(session.current_question.started_at).getTime();
+    const tick = () => setElapsedSeconds(Math.max(0, Math.floor((Date.now() - started) / 1000)));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [session.current_question?.started_at]);
 
   function speakQuestion() {
     if (!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) return;
@@ -126,7 +135,8 @@ export default function TrainingRun({ session, onChange, onBack, onStartPlan, co
           {item.source_url?.startsWith("https://") && <a href={item.source_url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-violet-300">Источник вопроса</a>}
           {item.run && <pre className="mt-2 overflow-x-auto rounded-lg bg-black/30 p-2 text-xs">Запуск: {item.run.status}{item.run.exit_code != null ? ` · код ${item.run.exit_code}` : ""}{"\n"}{item.run.output || "Вывод пуст"}</pre>}</div>)}</div></details>
     </section> : <section className="space-y-3 rounded-2xl border border-violet-500/20 bg-ink-900 p-5">
-      <div className="text-xs uppercase text-violet-300">{session.current_question.kind} · {session.current_question.topic}</div>
+      <div className="flex flex-wrap justify-between gap-2 text-xs uppercase text-violet-300"><span>{session.current_question.kind} · {session.current_question.topic}</span>
+        <span aria-live="off">Прошло {Math.floor(elapsedSeconds / 60)}:{String(elapsedSeconds % 60).padStart(2, "0")}</span></div>
       <RichText text={session.current_question.question} codeLanguage={session.current_question.language} />
       {session.feedback_mode !== "realistic" && session.current_question.source_url?.startsWith("https://") && <a href={session.current_question.source_url} target="_blank" rel="noopener noreferrer" className="text-xs text-violet-300">Источник вопроса</a>}
       {session.current_question.needs_code ? <Suspense fallback={<Spinner className="h-6 w-6" />}>

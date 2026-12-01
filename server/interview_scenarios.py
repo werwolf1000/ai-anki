@@ -247,6 +247,7 @@ def public_session(session: dict) -> dict:
         current = {"kind": question["kind"], "topic": question["topic"],
                    "question": card.display_text(), "language": card.language,
                    "needs_code": card.needs_code_editor, "index": index + 1,
+                   "started_at": session["started_at"] if index == 0 else session["updated_at"],
                    "source_kind": question.get("source_kind", "anki_deck"),
                    "source_url": question.get("source_url", "")}
     goal = session["goal"]

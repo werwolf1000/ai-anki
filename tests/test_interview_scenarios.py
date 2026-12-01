@@ -155,6 +155,7 @@ class InterviewScenarioTest(unittest.TestCase):
                 session = started.json()["session"]
                 self.assertEqual(session["status"], "active")
                 self.assertNotIn("reference", session["current_question"])
+                self.assertEqual(session["current_question"]["started_at"], session["started_at"])
                 session_id = session["id"]
                 current.user.id = 2
                 self.assertEqual(client.get(f"/api/interview-training/sessions/{session_id}").status_code, 404)
@@ -177,6 +178,8 @@ class InterviewScenarioTest(unittest.TestCase):
                         restarted.include_router(build_router(services, current_ctx))
                     resumed = TestClient(restarted)
                     self.assertEqual(resumed.get(f"/api/interview-training/sessions/{session_id}").json()["session"]["index"], 1)
+                    active = resumed.get(f"/api/interview-training/sessions/{session_id}").json()["session"]
+                    self.assertEqual(active["current_question"]["started_at"], active["updated_at"])
                     for _ in range(session["total"] - 1):
                         response = resumed.post(f"/api/interview-training/sessions/{session_id}/answers",
                                                 json={"answer": "Подробный ответ с примерами"})
