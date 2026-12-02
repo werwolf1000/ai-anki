@@ -9,10 +9,12 @@ import sqlite3
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from server.interview_training_store import InterviewTrainingStore, SEED_COMPANY_IDS
 from server.job_market import HeadHunterSource, VacancyRefreshCancelled, VacancySourceError, market_summary
+from server.hh_oauth import HeadHunterOAuth
 from server.interview_scenarios import _ai_questions, build_report, build_scenario, public_session
 from server.interview_training_store import utc_now
 from app.deck import Card
@@ -48,6 +50,13 @@ class MarketSettingsInput(BaseModel):
     enabled: bool = True
     refresh_hours: int = Field(default=24, ge=1, le=168)
     max_vacancies: int = Field(default=40, ge=1, le=100)
+
+
+class HHAuthConfigInput(BaseModel):
+    client_id: str = Field(max_length=200)
+    client_secret: str = Field(default="", max_length=500)
+    redirect_uri: str = Field(max_length=500)
+    user_agent: str = Field(max_length=300)
 
 
 class ModuleAISettingsInput(BaseModel):
@@ -144,7 +153,7 @@ class PlanTaskInput(BaseModel):
 def build_router(services: AppServices, current_ctx: Callable[..., UserContext]) -> APIRouter:
     router = APIRouter(prefix="/api/interview-training", tags=["interview-training"])
     store = InterviewTrainingStore(services.data_dir / "interview_training.db", services.root / "decks" / "tracks.json")
-    sources = {"hh": HeadHunterSource()}
+    hh_auth = HeadHunterOAuth(store)
     worker = WorkerClient()
     refresh_lock = threading.Lock()
 
@@ -177,7 +186,9 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         try:
             last = store.last_success(user_id, profession_id)
             since = last["started_at"][:10] if last else None
-            vacancies, found_count = sources["hh"].fetch(
+            source = HeadHunterSource(token=hh_auth.token_for_user(user_id),
+                                      user_agent=hh_auth.config()["user_agent"] or None)
+            vacancies, found_count = source.fetch(
                 profession, limit=store.market_settings()["max_vacancies"], since=since,
                 on_progress=lambda done, total: store.progress_refresh(refresh_id, done, total),
                 should_cancel=lambda: store.refresh_status(refresh_id) != "running")
@@ -204,6 +215,55 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         if not getattr(ctx.user, "is_admin", False):
             raise HTTPException(403, "Только для администратора")
         return {"settings": store.market_settings(), "token_configured": bool(os.environ.get("AI_ANKI_HH_TOKEN"))}
+
+    @router.get("/hh-auth/config")
+    def get_hh_auth_config(ctx: UserContext = Depends(current_ctx)) -> dict:
+        if not getattr(ctx.user, "is_admin", False):
+            raise HTTPException(403, "Только для администратора")
+        return {"config": hh_auth.public_config()}
+
+    @router.put("/hh-auth/config")
+    def save_hh_auth_config(body: HHAuthConfigInput, ctx: UserContext = Depends(current_ctx)) -> dict:
+        if not getattr(ctx.user, "is_admin", False):
+            raise HTTPException(403, "Только для администратора")
+        try:
+            return {"config": hh_auth.save_config(**body.model_dump())}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @router.get("/hh-auth/status")
+    def hh_auth_status(ctx: UserContext = Depends(current_ctx)) -> dict:
+        return hh_auth.status(ctx.user.id)
+
+    @router.post("/hh-auth/start")
+    def start_hh_auth(ctx: UserContext = Depends(current_ctx)) -> dict:
+        try:
+            return {"url": hh_auth.start(ctx.user.id)}
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @router.get("/hh-auth/callback")
+    def finish_hh_auth(state: str = "", code: str = "", error: str = "") -> RedirectResponse:
+        try:
+            connected = hh_auth.finish(state=state, code=code, error=error)
+        except VacancySourceError:
+            connected = False
+        status = "connected" if connected else "failed"
+        return RedirectResponse(f"/api/interview-training/hh-auth/result?status={status}", status_code=303,
+                                headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+    @router.get("/hh-auth/result", response_class=HTMLResponse)
+    def hh_auth_result(status: str = "failed") -> HTMLResponse:
+        message = ("Аккаунт HeadHunter подключён. Вернитесь в AI Anki."
+                   if status == "connected" else "Не удалось подключить HeadHunter. Вернитесь в AI Anki и повторите вход.")
+        return HTMLResponse("<!doctype html><html lang='ru'><meta charset='utf-8'>"
+                            f"<title>HeadHunter — AI Anki</title><body><p>{message}</p></body></html>",
+                            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+    @router.delete("/hh-auth/connection")
+    def disconnect_hh_auth(ctx: UserContext = Depends(current_ctx)) -> dict:
+        hh_auth.disconnect(ctx.user.id)
+        return hh_auth.status(ctx.user.id)
 
     @router.put("/settings")
     def update_market_settings(body: MarketSettingsInput, ctx: UserContext = Depends(current_ctx)) -> dict:
@@ -999,7 +1059,9 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         settings = store.market_settings()
         last = store.last_refresh(ctx.user.id, profession_id)
         due = not last or datetime.fromisoformat(last["started_at"]) < datetime.now(timezone.utc) - timedelta(hours=settings["refresh_hours"])
-        if settings["enabled"] and due and refresh_lock.acquire(blocking=False):
+        auth_status = hh_auth.status(ctx.user.id)
+        allowed = not auth_status["configured"] or auth_status["connected"] or auth_status["legacy_token_configured"]
+        if settings["enabled"] and due and allowed and refresh_lock.acquire(blocking=False):
             try:
                 refresh_id = store.begin_refresh(ctx.user.id, profession_id, "hh", settings["max_vacancies"])
                 threading.Thread(target=_auto_refresh, args=(ctx.user.id, profession_id, profession, refresh_id),
@@ -1017,6 +1079,9 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         profession = store.get_profession(ctx.user.id, profession_id)
         if profession is None:
             raise HTTPException(404, "Профессия не найдена")
+        auth_status = hh_auth.status(ctx.user.id)
+        if auth_status["configured"] and not (auth_status["connected"] or auth_status["legacy_token_configured"]):
+            raise HTTPException(409, "Подключите аккаунт HeadHunter во вкладке «Рынок труда»")
         if not refresh_lock.acquire(blocking=False):
             raise HTTPException(409, "Обновление рынка уже выполняется")
         try:

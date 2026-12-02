@@ -161,7 +161,7 @@ class InterviewTrainingStoreTest(unittest.TestCase):
         self.assertEqual(migrated.market_settings()["refresh_hours"], 24)
         self.assertEqual(migrated.scoring_settings(), {"hr_weight": 1, "technical_weight": 1,
                                                         "practice_weight": 1})
-        self.assertEqual(migrated.db.execute("PRAGMA user_version").fetchone()[0], 12)
+        self.assertEqual(migrated.db.execute("PRAGMA user_version").fetchone()[0], 13)
 
 
 if __name__ == "__main__":

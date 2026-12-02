@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { BookOpenText, BriefcaseBusiness, ExternalLink, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { api } from "../lib/api";
+import { api, serverUrl } from "../lib/api";
+import { isDesktop } from "../lib/desktop";
 import { Spinner, useToast } from "../components/ui";
 import CareerGoals from "../components/CareerGoals";
 import TrainingRun from "../components/TrainingRun";
@@ -35,6 +36,11 @@ export default function InterviewTraining({ navigate, user, config }) {
   const [analyzingVacancyId, setAnalyzingVacancyId] = useState(null);
   const [marketProfession, setMarketProfession] = useState("");
   const [settings, setSettings] = useState(null);
+  const [hhAuth, setHHAuth] = useState(null);
+  const [hhConfig, setHHConfig] = useState(null);
+  const [hhSecret, setHHSecret] = useState("");
+  const [hhConnecting, setHHConnecting] = useState(false);
+  const [hhAuthUrl, setHHAuthUrl] = useState("");
   const [aiSettings, setAiSettings] = useState(null);
   const [scoringSettings, setScoringSettings] = useState(null);
   const [settingsBusy, setSettingsBusy] = useState(false);
@@ -56,6 +62,7 @@ export default function InterviewTraining({ navigate, user, config }) {
   }, []);
   useEffect(() => { load(); }, [load]);
   const activeMarketProfession = marketProfession || professions?.[0]?.id || "";
+  const hhCallbackUrl = new URL(serverUrl("/api/interview-training/hh-auth/callback"), window.location.href).href;
   useEffect(() => {
     if (tab !== "market" || !activeMarketProfession) return;
     setMarket(null);
@@ -63,6 +70,20 @@ export default function InterviewTraining({ navigate, user, config }) {
       .then((data) => { setMarket(data); setMarketError(""); })
       .catch((e) => setMarketError(e.message));
   }, [tab, activeMarketProfession]);
+  useEffect(() => {
+    if (tab !== "market") return;
+    api("/api/interview-training/hh-auth/status").then(setHHAuth).catch((e) => setMarketError(e.message));
+  }, [tab]);
+  useEffect(() => {
+    if (tab !== "market" || !hhConnecting) return;
+    const timer = window.setInterval(() => {
+      api("/api/interview-training/hh-auth/status").then((status) => {
+        setHHAuth(status);
+        if (status.connected) { setHHConnecting(false); setHHAuthUrl(""); toast("HeadHunter подключён", "success"); }
+      }).catch(() => {});
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [tab, hhConnecting, toast]);
   useEffect(() => {
     if (tab !== "market" || market?.refresh?.status !== "running" || !activeMarketProfession) return;
     const timer = window.setTimeout(() => {
@@ -74,8 +95,10 @@ export default function InterviewTraining({ navigate, user, config }) {
   useEffect(() => {
     if (tab !== "settings" || !user?.is_admin) return;
     Promise.all([api("/api/interview-training/settings"), api("/api/interview-training/ai-settings"),
-      api("/api/interview-training/scoring-settings")])
-      .then(([marketData, aiData, scoringData]) => { setSettings(marketData); setAiSettings(aiData); setScoringSettings(scoringData); }).catch((e) => setError(e.message));
+      api("/api/interview-training/scoring-settings"), api("/api/interview-training/hh-auth/config")])
+      .then(([marketData, aiData, scoringData, authData]) => {
+        setSettings(marketData); setAiSettings(aiData); setScoringSettings(scoringData); setHHConfig(authData.config);
+      }).catch((e) => setError(e.message));
   }, [tab, user?.is_admin]);
   useEffect(() => {
     if (tab === "new") api("/api/interview-training/goals").then((result) => setGoals(result.goals)).catch((e) => setError(e.message));
@@ -123,6 +146,11 @@ export default function InterviewTraining({ navigate, user, config }) {
     event.preventDefault();
     setSettingsBusy(true);
     try {
+      if (hhConfig.client_id || hhConfig.redirect_uri || hhConfig.user_agent || hhSecret) {
+        const authResult = await api("/api/interview-training/hh-auth/config", { method: "PUT", body: { ...hhConfig, client_secret: hhSecret } });
+        setHHConfig(authResult.config);
+        setHHSecret("");
+      }
       const result = await api("/api/interview-training/settings", { method: "PUT", body: settings.settings });
       setSettings((current) => ({ ...current, settings: result.settings }));
       const aiResult = await api("/api/interview-training/ai-settings", { method: "PUT", body: aiSettings.settings });
@@ -132,6 +160,27 @@ export default function InterviewTraining({ navigate, user, config }) {
       toast("Настройки модуля сохранены", "success");
     } catch (e) { setError(e.message); }
     finally { setSettingsBusy(false); }
+  }
+
+  async function connectHH() {
+    const popup = isDesktop ? null : window.open("about:blank", "_blank");
+    if (popup) popup.opener = null;
+    setMarketError("");
+    try {
+      const { url } = await api("/api/interview-training/hh-auth/start", { method: "POST" });
+      setHHAuthUrl(url); setHHConnecting(true);
+      if (popup) popup.location.href = url;
+      else window.open(url, "_blank");
+    } catch (e) { popup?.close(); setMarketError(e.message); }
+  }
+
+  async function disconnectHH() {
+    if (!window.confirm("Отключить аккаунт HeadHunter от AI Anki?")) return;
+    try {
+      setHHAuth(await api("/api/interview-training/hh-auth/connection", { method: "DELETE" }));
+      setHHConnecting(false); setHHAuthUrl("");
+      toast("HeadHunter отключён", "success");
+    } catch (e) { setMarketError(e.message); }
   }
 
   async function refreshMarket() {
@@ -242,10 +291,19 @@ export default function InterviewTraining({ navigate, user, config }) {
         <div className="flex gap-2"><button className="btn-primary" onClick={() => openTraining(item.id)}>{item.status === "completed" ? "Отчёт" : "Продолжить"}</button>
           <button className="btn-ghost" onClick={() => deleteTraining(item.id)}>Удалить</button></div></article>)
         : <p className="rounded-xl border border-white/10 bg-ink-900 p-5 text-sm text-zinc-400">Тренировок пока нет.</p>}</section>
-    : tab === "settings" ? !settings || !aiSettings || !scoringSettings ? <Spinner className="h-6 w-6" /> : <form onSubmit={saveSettings} className="max-w-2xl space-y-4 rounded-2xl border border-white/10 bg-ink-900 p-5">
+    : tab === "settings" ? !settings || !aiSettings || !scoringSettings || !hhConfig ? <Spinner className="h-6 w-6" /> : <form onSubmit={saveSettings} className="max-w-2xl space-y-4 rounded-2xl border border-white/10 bg-ink-900 p-5">
       <h2 className="text-lg font-semibold">HeadHunter</h2>
       <p className="text-sm text-zinc-400">Данные загружаются через официальный API. Автоматическое обновление запускается при открытии рынка труда, если данные устарели.</p>
-      <p className="text-sm text-zinc-400">Токен API: {settings.token_configured ? "задан на сервере" : "не задан; доступ зависит от публичных лимитов HeadHunter"}. Для настройки укажите переменные AI_ANKI_HH_TOKEN и AI_ANKI_HH_USER_AGENT на сервере.</p>
+      <p className="text-sm text-zinc-400">Зарегистрируйте приложение на dev.hh.ru и укажите в его настройках Redirect URI: <code className="break-all text-violet-300">{hhCallbackUrl}</code>. Каждый пользователь затем подключает свой аккаунт во вкладке «Рынок труда».</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {[["client_id", "Client ID"], ["redirect_uri", "Redirect URI"], ["user_agent", "User-Agent с контактной почтой"]].map(([key, label]) =>
+          <label key={key} className="text-sm text-zinc-300">{label}<input className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white"
+            value={hhConfig[key]} onChange={(e) => setHHConfig((current) => ({ ...current, [key]: e.target.value }))} /></label>)}
+        <label className="text-sm text-zinc-300">Client Secret<input type="password" autoComplete="off" className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white"
+          value={hhSecret} placeholder={hhConfig.secret_configured ? "Сохранён; оставьте пустым без изменений" : "Укажите Client Secret"}
+          onChange={(e) => setHHSecret(e.target.value)} /></label>
+      </div>
+      <p className="text-xs text-zinc-400">Секрет и токены HH хранятся на сервере и не возвращаются в интерфейс. При смене данных приложения пользователям потребуется подключить HH заново.</p>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={settings.settings.enabled} onChange={(e) => setSettings((current) => ({ ...current, settings: { ...current.settings, enabled: e.target.checked } }))} />Автоматическое обновление</label>
       {[{ key: "refresh_hours", label: "Интервал обновления, часов", min: 1, max: 168 }, { key: "max_vacancies", label: "Максимум вакансий за обновление", min: 1, max: 100 }].map((item) =>
         <label key={item.key} className="block text-sm text-zinc-300">{item.label}<input type="number" min={item.min} max={item.max} value={settings.settings[item.key]}
@@ -265,12 +323,24 @@ export default function InterviewTraining({ navigate, user, config }) {
           className="mt-1 block w-24 rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white" /></label>)}
       <button className="btn-primary" disabled={settingsBusy}>{settingsBusy ? "Сохраняем…" : "Сохранить настройки"}</button>
     </form> : tab === "market" ? <div className="space-y-5">
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-ink-900 p-4">
+        <div><h2 className="font-semibold">Аккаунт HeadHunter</h2>
+          <p className="mt-1 text-sm text-zinc-400">{hhAuth?.connected ? "Подключён. Вакансии загружаются с вашим токеном HH."
+            : hhAuth?.legacy_token_configured ? "На сервере настроен общий токен HH. Можно подключить личный аккаунт."
+              : hhAuth?.configured ? "Подключите HH, чтобы загружать вакансии без ограничений анонимного доступа."
+                : "Администратор ещё не настроил приложение HeadHunter."}</p>
+          {hhConnecting && <p className="mt-1 text-sm text-violet-300">Ожидаем вход в HH в открывшейся вкладке. {hhAuthUrl && <a href={hhAuthUrl} target="_blank" rel="noopener noreferrer" className="underline">Открыть страницу входа</a>}</p>}</div>
+        {hhAuth?.connected ? <button className="btn-ghost" onClick={disconnectHH}>Отключить HH</button>
+          : hhAuth?.configured ? hhConnecting
+            ? <button className="btn-ghost" onClick={() => { setHHConnecting(false); setHHAuthUrl(""); }}>Закрыть ожидание</button>
+            : <button className="btn-primary" onClick={connectHH}>Войти через HH</button> : null}
+      </section>
       <div className="flex flex-wrap items-end justify-between gap-3"><label className="text-sm text-zinc-300">Профессия
         <select value={activeMarketProfession} onChange={(e) => setMarketProfession(e.target.value)}
           className="mt-1 block min-w-64 rounded-lg border border-white/10 bg-ink-900 px-3 py-2 text-white">
           {professions.map((profession) => <option key={profession.id} value={profession.id}>{profession.title}</option>)}
         </select></label>
-        <button className="btn-primary flex items-center gap-2" disabled={!activeMarketProfession || marketBusy || market?.refresh?.status === "running"} onClick={refreshMarket}>
+        <button className="btn-primary flex items-center gap-2" disabled={!activeMarketProfession || marketBusy || market?.refresh?.status === "running" || (hhAuth?.configured && !hhAuth.connected && !hhAuth.legacy_token_configured)} onClick={refreshMarket}>
           <RefreshCw className={`h-4 w-4 ${marketBusy || market?.refresh?.status === "running" ? "animate-spin" : ""}`} /> {marketBusy || market?.refresh?.status === "running" ? "Загружаем…" : "Обновить вакансии"}</button></div>
       {marketError && <p role="alert" className="rounded-xl border border-rose-500/20 bg-rose-500/10 p-3 text-sm text-rose-200">{marketError}</p>}
       {!market ? <Spinner className="h-6 w-6" /> : <>

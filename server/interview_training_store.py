@@ -1,6 +1,7 @@
 """Persistent, user-scoped data for employment interview training."""
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 import sqlite3
@@ -163,6 +164,26 @@ class InterviewTrainingStore:
                     UNIQUE(user_id, session_id)
                 );
                 CREATE INDEX IF NOT EXISTS training_plans_owner ON training_plans(user_id, updated_at);
+                CREATE TABLE IF NOT EXISTS hh_oauth_config (
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    client_id TEXT NOT NULL DEFAULT '',
+                    client_secret TEXT NOT NULL DEFAULT '',
+                    redirect_uri TEXT NOT NULL DEFAULT '',
+                    user_agent TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE IF NOT EXISTS hh_oauth_pending (
+                    state_hash TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    verifier TEXT NOT NULL,
+                    redirect_uri TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS hh_oauth_tokens (
+                    user_id INTEGER PRIMARY KEY,
+                    access_token TEXT NOT NULL,
+                    refresh_token TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                );
             """)
             refresh_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(market_refreshes)")}
             if "processed_count" not in refresh_columns:
@@ -175,6 +196,7 @@ class InterviewTrainingStore:
             self.db.execute("""INSERT OR IGNORE INTO interview_market_settings VALUES (1, 1, 24, 40)""")
             self.db.execute("""INSERT OR IGNORE INTO interview_ai_settings(id) VALUES (1)""")
             self.db.execute("""INSERT OR IGNORE INTO interview_scoring_settings(id) VALUES (1)""")
+            self.db.execute("""INSERT OR IGNORE INTO hh_oauth_config(id) VALUES (1)""")
             self.db.execute("""UPDATE market_refreshes SET status='failed', finished_at=?,
                 error='Обновление прервано перезапуском сервера' WHERE status='running'""", (utc_now(),))
             for name in SEED_COMPANIES:
@@ -193,7 +215,7 @@ class InterviewTrainingStore:
                         document["goal"] = {key: goal.get(key) for key in SESSION_GOAL_FIELDS}
                         self.db.execute("""UPDATE training_sessions SET document=?, revision=revision+1
                             WHERE id=?""", (json.dumps(document, ensure_ascii=False), row["id"]))
-            self.db.execute("PRAGMA user_version = 12")
+            self.db.execute("PRAGMA user_version = 13")
         self.sync_tracks(tracks_path)
 
     def sync_tracks(self, tracks_path: Path) -> None:
@@ -384,6 +406,60 @@ class InterviewTrainingStore:
             self.db.execute("""UPDATE market_refreshes SET status='failed', finished_at=?, error=?
                 WHERE id=? AND status='running'""",
                             (utc_now(), message[:500], refresh_id))
+
+    def hh_oauth_config(self) -> dict:
+        with self.lock:
+            row = self.db.execute("SELECT * FROM hh_oauth_config WHERE id=1").fetchone()
+        return dict(row)
+
+    def save_hh_oauth_config(self, *, client_id: str, client_secret: str,
+                             redirect_uri: str, user_agent: str) -> dict:
+        with self.lock, self.db:
+            old = self.db.execute("SELECT * FROM hh_oauth_config WHERE id=1").fetchone()
+            secret = client_secret or old["client_secret"]
+            if (client_id, secret, redirect_uri) != (old["client_id"], old["client_secret"], old["redirect_uri"]):
+                self.db.execute("DELETE FROM hh_oauth_pending")
+                self.db.execute("DELETE FROM hh_oauth_tokens")
+            self.db.execute("""UPDATE hh_oauth_config SET client_id=?, client_secret=?,
+                redirect_uri=?, user_agent=? WHERE id=1""",
+                (client_id, secret, redirect_uri, user_agent))
+        return self.hh_oauth_config()
+
+    def create_hh_oauth_state(self, user_id: int, verifier: str, redirect_uri: str,
+                              expires_at: str) -> str:
+        state = secrets.token_urlsafe(32)
+        digest = hashlib.sha256(state.encode()).hexdigest()
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM hh_oauth_pending WHERE user_id=? OR expires_at<?",
+                            (user_id, utc_now()))
+            self.db.execute("INSERT INTO hh_oauth_pending VALUES (?,?,?,?,?)",
+                            (digest, user_id, verifier, redirect_uri, expires_at))
+        return state
+
+    def consume_hh_oauth_state(self, state: str) -> dict | None:
+        digest = hashlib.sha256(state.encode()).hexdigest()
+        with self.lock, self.db:
+            row = self.db.execute("SELECT * FROM hh_oauth_pending WHERE state_hash=?", (digest,)).fetchone()
+            self.db.execute("DELETE FROM hh_oauth_pending WHERE state_hash=?", (digest,))
+        return dict(row) if row and row["expires_at"] > utc_now() else None
+
+    def hh_token(self, user_id: int) -> dict | None:
+        with self.lock:
+            row = self.db.execute("SELECT * FROM hh_oauth_tokens WHERE user_id=?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+    def save_hh_token(self, user_id: int, *, access_token: str, refresh_token: str,
+                      expires_at: str) -> None:
+        with self.lock, self.db:
+            self.db.execute("""INSERT INTO hh_oauth_tokens VALUES (?,?,?,?)
+                ON CONFLICT(user_id) DO UPDATE SET access_token=excluded.access_token,
+                refresh_token=excluded.refresh_token, expires_at=excluded.expires_at""",
+                (user_id, access_token, refresh_token, expires_at))
+
+    def delete_hh_token(self, user_id: int) -> None:
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM hh_oauth_tokens WHERE user_id=?", (user_id,))
+            self.db.execute("DELETE FROM hh_oauth_pending WHERE user_id=?", (user_id,))
 
     def market_settings(self) -> dict:
         with self.lock:
