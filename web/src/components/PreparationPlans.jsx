@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, BookOpenText, Check, Layers, Play, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { Spinner, useToast } from "./ui";
+import InterviewGeneratedMaterials from "./InterviewGeneratedMaterials";
 
 export default function PreparationPlans({ initialPlan, navigate, onRetake }) {
   const [plans, setPlans] = useState(null);
@@ -55,6 +56,7 @@ export default function PreparationPlans({ initialPlan, navigate, onRetake }) {
         <p className="mt-1 text-sm text-zinc-400">{current.start_date} — {current.target_date || current.tasks.at(-1)?.date} · {current.minutes_per_day} минут в день</p>
         <p className="mt-2 text-sm text-zinc-300">{current.completed_count} из {current.tasks.length} заданий выполнено. {current.note}</p>
         <div className="mt-3 h-2 rounded-full bg-white/5"><div className="h-full rounded-full bg-emerald-400 transition-all" style={{ width: `${100 * current.completed_count / Math.max(1, current.tasks.length)}%` }} /></div></div>
+      <InterviewGeneratedMaterials plan={current} onUpdate={setCurrent} />
       {groups.map((day) => <section key={day} className="space-y-2"><h3 className="font-semibold">День {day} · {current.tasks.find((task) => task.day === day)?.date}</h3>
         {current.tasks.filter((task) => task.day === day).map((task) => <div key={task.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-ink-900 p-4">
           <button className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${task.done ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-300" : "border-white/15 text-zinc-400"}`}

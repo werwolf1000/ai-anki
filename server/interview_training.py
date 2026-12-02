@@ -17,10 +17,13 @@ from server.interview_scenarios import _ai_questions, build_report, build_scenar
 from server.interview_training_store import utc_now
 from app.deck import Card
 from app.deck import ChatMessage
+from app.progress import StudyMode
 from app.ollama_client import _loads_llm_json
 from app.ollama_client import AnswerEvaluator
 from server.practice import WorkerClient
 from server.interview_plans import attach_srs_progress, build_plan
+from server.interview_materials import generate_pack, material_deck, question_fingerprint
+from server.syllabus import get_syllabus
 from server.interview_stats import training_statistics
 from server.interview_question_import import parse_question_file
 from server.resumes import MAX_FILE_BYTES, extract_resume
@@ -145,6 +148,16 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
     worker = WorkerClient()
     refresh_lock = threading.Lock()
 
+    def forget_plan_progress(ctx: UserContext, plan_ids: list[str]) -> None:
+        if not hasattr(ctx, "progress"):
+            return
+        with ctx.lock:
+            changed = False
+            for plan_id in plan_ids:
+                changed = ctx.progress.data.pop(f"interview-plan:{plan_id}", None) is not None or changed
+            if changed:
+                ctx.progress.save()
+
     def public_code_run(user_id: int, run: dict | None) -> dict | None:
         if run is None:
             return None
@@ -256,8 +269,12 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
 
     @router.delete("/professions/{profession_id}")
     def remove_profession(profession_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
+        goal_ids = {goal["id"] for goal in store.goals(ctx.user.id)
+                    if goal["profession_id"] == profession_id}
+        plan_ids = [plan["id"] for plan in store.plans(ctx.user.id) if plan["goal_id"] in goal_ids]
         if not store.delete_profession(ctx.user.id, profession_id):
             raise HTTPException(404, "Личная профессия не найдена")
+        forget_plan_progress(ctx, plan_ids)
         return {"ok": True}
 
     @router.get("/goals")
@@ -471,6 +488,168 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
             raise HTTPException(404, "План не найден")
         return {"plan": attach_srs_progress(services, ctx, plan)}
 
+    @router.post("/plans/{plan_id}/materials/{task_id}/generate")
+    def generate_plan_materials(plan_id: str, task_id: str,
+                                ctx: UserContext = Depends(current_ctx)) -> dict:
+        plan = store.plan(ctx.user.id, plan_id)
+        if plan is None:
+            raise HTTPException(404, "План не найден")
+        task = next((item for item in plan["tasks"] if item["id"] == task_id
+                     and item["kind"] in ("lesson", "review")), None)
+        if task is None:
+            raise HTTPException(404, "Тема плана не найдена")
+        topic = task["topic"]
+        old = plan.get("generated", {}).get(topic, {"cards": []})
+        if len(old["cards"]) >= 30:
+            raise HTTPException(409, "Для этой темы уже создано достаточно карточек")
+        session = store.session(ctx.user.id, plan["session_id"])
+        if session is None or session["status"] != "completed":
+            raise HTTPException(409, "Нужно завершённое собеседование")
+        existing = [item.get("question", "") for item in session["report"].get("questions", [])
+                    if item.get("topic") == topic]
+        existing += [card["question"] for card in plan.get("generated", {}).get(topic, {}).get("cards", [])]
+        lesson = task.get("lesson")
+        if lesson and hasattr(services, "registry"):
+            for deck_id in {item["deck_id"] for item in plan["tasks"]
+                            if item.get("lesson") == lesson and item.get("deck_id")}:
+                entry = services.registry.get(deck_id)
+                if entry:
+                    deck_cards = services.load_deck(entry).cards
+                    existing += [card.question for card in deck_cards if card.topic == lesson]
+                    existing += [card.question for card in deck_cards if card.topic != lesson]
+        existing += [card["question"] for old_plan in store.plans(ctx.user.id)
+                    for pack in old_plan.get("generated", {}).values() for card in pack.get("cards", [])]
+        existing += [item["question"] for item in store.questions(ctx.user.id, session["profession_id"],
+                                                                  include_checks=True)]
+        existing += [item.get("question", "") for item in session["report"].get("questions", [])]
+        existing = list(dict.fromkeys(question for question in existing if isinstance(question, str) and question))
+        context = ""
+        knowledge = getattr(services, "knowledge", None)
+        if knowledge and task.get("book_id") and lesson:
+            article = knowledge.get_article(f"book:{task['book_id']}", lesson)
+            context = str((article or {}).get("content") or "")
+        book = get_syllabus(task["book_id"]) if task.get("book_id") else None
+        try:
+            pack = generate_pack(role_client(ctx, "scenario_provider"), plan=plan, task=task,
+                                 report=session["report"], existing=existing, context=context,
+                                 language=book.lang if book else "", code_track=bool(book and book.is_code),
+                                 retired=set(plan.get("retired_fingerprints", [])),
+                                 requested_kinds=old.get("missing_kinds") or None)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 — external model error must not leak input data
+            raise HTTPException(502, "Модель не смогла создать учебный материал. Повторите попытку.") from exc
+        generated = plan.setdefault("generated", {})
+        pack["cards"] = (old["cards"] + pack["cards"])[:30]
+        pack["requested_kinds"] = old.get("requested_kinds") or pack["requested_kinds"]
+        pack["missing_kinds"] = [kind for kind in pack["requested_kinds"]
+                                 if kind not in {card["kind"] for card in pack["cards"]}]
+        generated[topic] = pack
+        document = {key: value for key, value in plan.items()
+                    if key not in ("id", "session_id", "revision", "created_at", "updated_at")}
+        if not store.save_plan(ctx.user.id, plan_id, plan["revision"], document):
+            raise HTTPException(409, "План изменён в другой вкладке. Повторите генерацию.")
+        return get_plan(plan_id, ctx)
+
+    @router.get("/plans/{plan_id}/study")
+    def plan_study(plan_id: str, topic: str, ctx: UserContext = Depends(current_ctx)) -> dict:
+        plan = store.plan(ctx.user.id, plan_id)
+        if plan is None or topic not in plan.get("generated", {}):
+            raise HTTPException(404, "Материалы темы не найдены")
+        deck = material_deck(plan, topic)
+        pass_score = services.pass_score(ctx) if hasattr(services, "pass_score") else 75
+        with ctx.lock:
+            summary = ctx.progress.summary(deck, pass_score)
+            queue = ctx.progress.build_queue(deck, StudyMode.DUE, pass_score=pass_score, limit=1)
+        card = queue[0] if queue else None
+        kind = next((item["kind"] for item in plan["generated"][topic]["cards"] if card and item["id"] == card.id), None)
+        return {"total": summary.total, "due": summary.due, "new": summary.new,
+                "weak": summary.weak,
+                "card": {"id": card.id, "question": card.question, "kind": kind,
+                         "language": card.language} if card else None}
+
+    @router.post("/plans/{plan_id}/study/{card_id}")
+    def answer_plan_card(plan_id: str, card_id: str, body: TrainingAnswerInput,
+                         ctx: UserContext = Depends(current_ctx)) -> dict:
+        plan = store.plan(ctx.user.id, plan_id)
+        if plan is None:
+            raise HTTPException(404, "План не найден")
+        deck = material_deck(plan)
+        card = next((item for item in deck.cards if item.id == card_id), None)
+        if card is None:
+            raise HTTPException(404, "Карточка не найдена")
+        if not body.answer.strip():
+            raise HTTPException(422, "Введите ответ")
+        pass_score = services.pass_score(ctx) if hasattr(services, "pass_score") else 75
+        with ctx.lock:
+            if not any(item.id == card_id for item in ctx.progress.build_queue(
+                    deck, StudyMode.DUE, pass_score=pass_score, limit=len(deck.cards))):
+                raise HTTPException(409, "Карточка уже пройдена. Откройте следующую.")
+        try:
+            evaluator = (AnswerEvaluator(role_client(ctx, "evaluation_provider"))
+                         if store.ai_settings()["evaluation_provider"] else services.evaluator(ctx))
+            review = evaluator.evaluate(card, body.answer.strip(), deck_name=deck.name)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(502, "Модель не смогла оценить ответ. Повторите попытку.") from exc
+        score = max(0, min(100, int(review.score)))
+        with ctx.lock:
+            if not any(item.id == card_id for item in ctx.progress.build_queue(
+                    deck, StudyMode.DUE, pass_score=pass_score, limit=len(deck.cards))):
+                raise HTTPException(409, "Карточка уже пройдена. Откройте следующую.")
+            ctx.progress.record_answer(deck, card_id, answer=body.answer.strip(), score=score,
+                                       correct=score >= pass_score, feedback=str(review.feedback),
+                                       pass_score=pass_score)
+        return {"score": score, "feedback": str(review.feedback), "reference": card.reference}
+
+    @router.delete("/plans/{plan_id}/materials/{card_id}")
+    def remove_plan_card(plan_id: str, card_id: str,
+                         ctx: UserContext = Depends(current_ctx)) -> dict:
+        plan = store.plan(ctx.user.id, plan_id)
+        if plan is None:
+            raise HTTPException(404, "План не найден")
+        removed = None
+        for pack in plan.get("generated", {}).values():
+            removed = next((item for item in pack["cards"] if item["id"] == card_id), None)
+            if removed:
+                pack["cards"] = [item for item in pack["cards"] if item["id"] != card_id]
+                pack["missing_kinds"] = [kind for kind in pack.get("requested_kinds", [])
+                                         if kind not in {card["kind"] for card in pack["cards"]}]
+                break
+        if removed is None:
+            raise HTTPException(404, "Карточка не найдена")
+        plan.setdefault("retired_fingerprints", []).append(question_fingerprint(removed["question"]))
+        document = {key: value for key, value in plan.items()
+                    if key not in ("id", "session_id", "revision", "created_at", "updated_at")}
+        if not store.save_plan(ctx.user.id, plan_id, plan["revision"], document):
+            raise HTTPException(409, "План изменён в другой вкладке. Обновите страницу.")
+        with ctx.lock:
+            progress = ctx.progress.data.get(f"interview-plan:{plan_id}", {})
+            if progress.pop(card_id, None) is not None:
+                ctx.progress.save()
+        return get_plan(plan_id, ctx)
+
+    @router.delete("/plans/{plan_id}/materials")
+    def remove_plan_materials(plan_id: str, topic: str,
+                              ctx: UserContext = Depends(current_ctx)) -> dict:
+        plan = store.plan(ctx.user.id, plan_id)
+        if plan is None or topic not in plan.get("generated", {}):
+            raise HTTPException(404, "Материалы темы не найдены")
+        removed = plan["generated"].pop(topic)
+        plan.setdefault("retired_fingerprints", []).extend(question_fingerprint(item["question"])
+                                                       for item in removed["cards"])
+        document = {key: value for key, value in plan.items()
+                    if key not in ("id", "session_id", "revision", "created_at", "updated_at")}
+        if not store.save_plan(ctx.user.id, plan_id, plan["revision"], document):
+            raise HTTPException(409, "План изменён в другой вкладке. Обновите страницу.")
+        with ctx.lock:
+            progress = ctx.progress.data.get(f"interview-plan:{plan_id}", {})
+            changed = False
+            for item in removed["cards"]:
+                changed = progress.pop(item["id"], None) is not None or changed
+            if changed:
+                ctx.progress.save()
+        return get_plan(plan_id, ctx)
+
     @router.put("/plans/{plan_id}/tasks/{task_id}")
     def update_plan_task(plan_id: str, task_id: str, body: PlanTaskInput,
                          ctx: UserContext = Depends(current_ctx)) -> dict:
@@ -493,6 +672,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
     def remove_plan(plan_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
         if not store.delete_plan(ctx.user.id, plan_id):
             raise HTTPException(404, "План не найден")
+        forget_plan_progress(ctx, [plan_id])
         return {"ok": True}
 
     @router.post("/goals", status_code=201)
@@ -525,8 +705,10 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
 
     @router.delete("/goals/{goal_id}")
     def remove_goal(goal_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
+        plan_ids = [plan["id"] for plan in store.plans(ctx.user.id) if plan["goal_id"] == goal_id]
         if not store.delete_goal(ctx.user.id, goal_id):
             raise HTTPException(404, "Карьерная цель не найдена")
+        forget_plan_progress(ctx, plan_ids)
         return {"ok": True}
 
     @router.post("/goals/{goal_id}/resume")
@@ -736,8 +918,11 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
 
     @router.delete("/sessions/{session_id}")
     def remove_session(session_id: str, ctx: UserContext = Depends(current_ctx)) -> dict:
+        plan = store.plan_for_session(ctx.user.id, session_id)
         if not store.delete_session(ctx.user.id, session_id):
             raise HTTPException(404, "Собеседование не найдено")
+        if plan:
+            forget_plan_progress(ctx, [plan["id"]])
         return {"ok": True}
 
     @router.post("/sessions/{session_id}/code-runs", status_code=201)
