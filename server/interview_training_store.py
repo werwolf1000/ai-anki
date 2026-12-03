@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from server.interview_scenarios import SESSION_GOAL_FIELDS
+from server.job_market import title_matches_profession
 from server.syllabus import track_syllabus
 
 SEED_COMPANIES = ("Яндекс", "Ozon", "Т-Банк", "VK", "Avito")
@@ -397,6 +398,16 @@ class InterviewTrainingStore:
                     payload=excluded.payload, fetched_at=excluded.fetched_at""",
                     (user_id, profession_id, vacancy["source"], vacancy["external_id"],
                      json.dumps(vacancy, ensure_ascii=False), timestamp, timestamp))
+            profession = self.get_profession(user_id, profession_id)
+            if profession:
+                rows = self.db.execute("""SELECT external_id, payload FROM market_vacancies
+                    WHERE user_id=? AND profession_id=? AND source='hh'""", (user_id, profession_id)).fetchall()
+                for row in rows:
+                    title = json.loads(row["payload"]).get("title") or ""
+                    if not title_matches_profession(title, profession["title"]):
+                        self.db.execute("""DELETE FROM market_vacancies WHERE user_id=?
+                            AND profession_id=? AND source='hh' AND external_id=?""",
+                            (user_id, profession_id, row["external_id"]))
             self.db.execute("""UPDATE market_refreshes SET status='complete', finished_at=?,
                 found_count=?, imported_count=? WHERE id=?""",
                 (timestamp, found_count, len(vacancies), refresh_id))

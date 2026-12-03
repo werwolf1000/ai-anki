@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 import requests
 from bs4 import BeautifulSoup
 
-from server.job_market import VacancyRefreshCancelled, VacancySourceError, inferred_grade, plain_text
+from server.job_market import VacancyRefreshCancelled, VacancySourceError, inferred_grade, plain_text, title_matches_profession
 
 
 _VACANCY_PATH = re.compile(r"/vacancy/(\d+)/?")
@@ -20,8 +20,6 @@ _EXPERIENCE_IDS = {"нет опыта": "noExperience", "от 1 года до 3 
                    "3–6 лет": "between3And6", "3-6 лет": "between3And6",
                    "более 6 лет": "moreThan6"}
 _CURRENCIES = {"RUB": "RUR", "RUR": "RUR", "USD": "USD", "EUR": "EUR", "KZT": "KZT", "BYR": "BYR"}
-
-
 def _vacancy_id(url: str) -> str | None:
     parsed = urlsplit(url)
     match = _VACANCY_PATH.fullmatch(parsed.path)
@@ -152,7 +150,8 @@ class HeadHunterPublicSource:
                     raise VacancyRefreshCancelled("Обновление отменено пользователем")
                 if len(vacancies) >= limit:
                     break
-                params = {"text": query, "page": page, "per_page": 20, "order_by": "publication_time"}
+                params = {"text": query, "page": page, "per_page": 20,
+                          "order_by": "publication_time", "search_field": "name"}
                 if region.isdigit():
                     params["area"] = region
                 soup = BeautifulSoup(self._get("/search/vacancy", params), "html.parser")
@@ -173,6 +172,8 @@ class HeadHunterPublicSource:
                     if not external_id or external_id in vacancies:
                         continue
                     name = title.get_text(" ", strip=True)
+                    if not title_matches_profession(name, profession["title"]):
+                        continue
                     if any(word.casefold() in name.casefold() for word in profession.get("excluded_words", [])
                            if word.strip()):
                         continue

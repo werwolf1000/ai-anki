@@ -1,4 +1,5 @@
-"""HeadHunter adapter tests use explicit fake API responses, never live vacancies."""
+"""Market summaries and user-scoped vacancy storage tests."""
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -57,16 +58,39 @@ class JobMarketTest(unittest.TestCase):
             tracks.write_text('{"tracks": [{"id":"python","title":"Python-разработчик","decks":[]}]}', encoding="utf-8")
             store = InterviewTrainingStore(path / "training.db", tracks)
             try:
-                first = {"source": "hh", "external_id": "123", "title": "Developer", "skills": []}
+                first = {"source": "hh", "external_id": "123", "title": "Python Developer", "skills": []}
                 refresh = store.begin_refresh(1, "track:python", "hh")
                 store.complete_refresh(refresh, 1, "track:python", [first], 1)
                 before = store.db.execute("SELECT first_seen_at FROM market_vacancies").fetchone()[0]
                 next_refresh = store.begin_refresh(1, "track:python", "hh")
-                store.complete_refresh(next_refresh, 1, "track:python", [dict(first, title="New title")], 1)
+                store.complete_refresh(next_refresh, 1, "track:python", [dict(first, title="Senior Python Developer")], 1)
                 self.assertEqual(len(store.vacancies(1, "track:python")), 1)
-                self.assertEqual(store.vacancies(1, "track:python")[0]["title"], "New title")
+                self.assertEqual(store.vacancies(1, "track:python")[0]["title"], "Senior Python Developer")
                 self.assertEqual(store.vacancies(2, "track:python"), [])
                 self.assertEqual(store.db.execute("SELECT first_seen_at FROM market_vacancies").fetchone()[0], before)
+            finally:
+                store.db.close()
+
+    def test_successful_refresh_removes_irrelevant_vacancies_only_for_owner(self):
+        with TemporaryDirectory() as temp:
+            path = Path(temp)
+            tracks = path / "tracks.json"
+            tracks.write_text('{"tracks": [{"id":"php","title":"PHP-разработчик","decks":[]}]}', encoding="utf-8")
+            store = InterviewTrainingStore(path / "training.db", tracks)
+            try:
+                stale = {"source": "hh", "external_id": "1", "title": "SEO-специалист", "skills": []}
+                relevant = {"source": "hh", "external_id": "2", "title": "PHP-разработчик", "skills": []}
+                older_relevant = {"source": "hh", "external_id": "3", "title": "Backend Developer PHP", "skills": []}
+                first = store.begin_refresh(1, "track:php", "hh")
+                store.complete_refresh(first, 1, "track:php", [relevant, older_relevant], 2)
+                with store.lock, store.db:
+                    for user_id in (1, 2):
+                        store.db.execute("INSERT INTO market_vacancies VALUES (?,?,?,?,?,?,?)",
+                                         (user_id, "track:php", "hh", "1", json.dumps(stale), "old", "old"))
+                refreshed = store.begin_refresh(1, "track:php", "hh")
+                store.complete_refresh(refreshed, 1, "track:php", [relevant], 1)
+                self.assertEqual({item["external_id"] for item in store.vacancies(1, "track:php")}, {"2", "3"})
+                self.assertEqual([item["external_id"] for item in store.vacancies(2, "track:php")], ["1"])
             finally:
                 store.db.close()
 
@@ -76,7 +100,7 @@ class JobMarketTest(unittest.TestCase):
             tracks = path / "tracks.json"
             tracks.write_text('{"tracks": [{"id":"python","title":"Python-разработчик","decks":[]}]}', encoding="utf-8")
             store = InterviewTrainingStore(path / "training.db", tracks)
-            vacancy = {"source": "hh", "external_id": "123", "title": "Developer",
+            vacancy = {"source": "hh", "external_id": "123", "title": "Python Developer",
                        "description": "Требуется Python и знание SQL для разработки сервиса", "skills": []}
             try:
                 refresh = store.begin_refresh(1, "track:python", "hh")

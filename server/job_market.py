@@ -45,6 +45,26 @@ def inferred_grade(title: str, experience: str) -> str | None:
             "between3And6": "Middle", "moreThan6": "Senior"}.get(experience)
 
 
+_DEVELOPER_ROLE = re.compile(r"разработчик|программист|developer|software engineer|backend|frontend|fullstack|full-stack|back-end|front-end", re.I)
+_LANGUAGE_TITLES = {
+    "php": re.compile(r"(?<!\w)(?:php\d*(?:\.\d+)?|laravel|symfony|yii2?|bitrix|битрикс)(?!\w)", re.I),
+    "python": re.compile(r"(?<!\w)(?:python\d*(?:\.\d+)?|django|fastapi)(?!\w)", re.I),
+    "node.js": re.compile(r"(?<!\w)(?:node(?:\.js)?|nodejs|nestjs)(?!\w)", re.I),
+    "go": re.compile(r"(?<!\w)(?:go|golang)(?!\w)", re.I),
+}
+
+
+def title_matches_profession(vacancy_title: str, profession_title: str) -> bool:
+    """Keep language developer tracks focused on development roles in that stack."""
+    if not _DEVELOPER_ROLE.search(profession_title):
+        return True
+    profile = profession_title.casefold()
+    patterns = [pattern for language, pattern in _LANGUAGE_TITLES.items()
+                if re.search(rf"(?<!\w){re.escape(language)}(?!\w)", profile)]
+    return not patterns or bool(_DEVELOPER_ROLE.search(vacancy_title)
+                                and any(pattern.search(vacancy_title) for pattern in patterns))
+
+
 def _percentile(values: list[float], fraction: float) -> float:
     values = sorted(values)
     position = fraction * (len(values) - 1)

@@ -68,6 +68,23 @@ class PublicHeadHunterTest(unittest.TestCase):
         self.assertEqual(len(session.calls), 2)
         self.assertNotIn("Authorization", session.calls[0][2])
         self.assertEqual(session.calls[0][1]["text"], "PHP")
+        self.assertEqual(session.calls[0][1]["search_field"], "name")
+
+    def test_php_developer_rejects_unrelated_search_results(self):
+        search = "".join((
+            search_card(1, "Специалист по информационной безопасности (Linux)"),
+            search_card(2, "SEO-специалист / интернет-маркетолог"),
+            search_card(3, "PHP-разработчик"),
+            search_card(4, "Senior Backend Developer (PHP)"),
+        ))
+        session = FakeSession([FakeResponse(search),
+                               FakeResponse(DETAIL, url="https://hh.ru/vacancy/3"),
+                               FakeResponse(DETAIL, url="https://hh.ru/vacancy/4")])
+        vacancies, found = HeadHunterPublicSource(session, delay=0).fetch(
+            {"title": "PHP-разработчик", "search_queries": ["PHP-разработчик"], "sources": ["hh"]})
+        self.assertEqual(found, 4)
+        self.assertEqual([item["external_id"] for item in vacancies], ["3", "4"])
+        self.assertEqual(len(session.calls), 3)
 
     def test_rejects_non_hh_vacancy_links_without_fetching_them(self):
         session = FakeSession([FakeResponse(search_card(123).replace("hh.ru/vacancy", "evil.test/vacancy"))])
