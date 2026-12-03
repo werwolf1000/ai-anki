@@ -141,18 +141,22 @@ class HeadHunterOAuthTests(unittest.TestCase):
         finished = threading.Event()
 
         class FakeSource:
-            def __init__(self, *, token, user_agent):
-                used.append(token)
+            def __init__(self, *, user_agent):
+                used.append(user_agent)
 
             def fetch(self, *_args, **_kwargs):
                 finished.set()
                 return [], 0
 
         current.user.id = 2
-        with patch("server.interview_training.HeadHunterSource", FakeSource):
+        with patch("server.interview_training.HeadHunterPublicSource", FakeSource):
             self.assertEqual(client.post("/api/interview-training/market/track:python/refresh").status_code, 200)
             self.assertTrue(finished.wait(2))
-        self.assertEqual(used, ["access-1"])
+            current.user.id = 1
+            finished.clear()
+            self.assertEqual(client.post("/api/interview-training/market/track:python/refresh").status_code, 200)
+            self.assertTrue(finished.wait(2))
+        self.assertEqual(used, [config_body["user_agent"], config_body["user_agent"]])
 
 
 if __name__ == "__main__":

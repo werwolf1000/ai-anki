@@ -107,6 +107,9 @@ class InterviewTrainingStoreTest(unittest.TestCase):
             "profession_id": "track:python", "question": "Как устроено тестирование кода?",
             "reference": "Нужно проверить основную и граничную ветви.", "shared": True}).status_code, 403)
         self.assertEqual(client.get("/api/interview-training/settings").status_code, 403)
+        self.assertEqual(client.get("/api/interview-training/market/source-settings").status_code, 403)
+        self.assertEqual(client.put("/api/interview-training/market/source-settings",
+                                    json={"user_agent": "fake"}).status_code, 403)
         self.assertEqual(client.get("/api/interview-training/ai-settings").status_code, 403)
         self.assertEqual(client.get("/api/interview-training/scoring-settings").status_code, 403)
         current.user.is_admin = True
@@ -124,6 +127,11 @@ class InterviewTrainingStoreTest(unittest.TestCase):
             "enabled": False, "refresh_hours": 12, "max_vacancies": 15})
         self.assertEqual(saved.status_code, 200)
         self.assertEqual(saved.json()["settings"]["max_vacancies"], 15)
+        source_settings = client.put("/api/interview-training/market/source-settings",
+                                     json={"user_agent": "AI-Anki/2.0 (admin@example.com)"})
+        self.assertEqual(source_settings.status_code, 200)
+        self.assertEqual(client.get("/api/interview-training/market/source-settings").json()["user_agent"],
+                         "AI-Anki/2.0 (admin@example.com)")
         self.assertEqual(client.put("/api/interview-training/ai-settings", json={
             "scenario_provider": "unknown"}).status_code, 422)
         ai_saved = client.put("/api/interview-training/ai-settings", json={

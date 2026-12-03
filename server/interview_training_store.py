@@ -412,6 +412,11 @@ class InterviewTrainingStore:
             row = self.db.execute("SELECT * FROM hh_oauth_config WHERE id=1").fetchone()
         return dict(row)
 
+    def save_hh_user_agent(self, value: str) -> str:
+        with self.lock, self.db:
+            self.db.execute("UPDATE hh_oauth_config SET user_agent=? WHERE id=1", (value,))
+        return value
+
     def save_hh_oauth_config(self, *, client_id: str, client_secret: str,
                              redirect_uri: str, user_agent: str) -> dict:
         with self.lock, self.db:

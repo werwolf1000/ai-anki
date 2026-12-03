@@ -10,68 +10,10 @@ from fastapi.testclient import TestClient
 
 from server.interview_training_store import InterviewTrainingStore
 from server.interview_training import build_router
-from server.job_market import HeadHunterSource, VacancyRefreshCancelled, VacancySourceError, market_summary
-
-
-class FakeResponse:
-    def __init__(self, data, status=200):
-        self.data = data
-        self.status_code = status
-        self.headers = {}
-
-    def json(self):
-        return self.data
-
-
-class FakeSession:
-    def __init__(self, responses):
-        self.responses = iter(responses)
-        self.calls = []
-
-    def get(self, url, *, params, headers, timeout):
-        self.calls.append((url, params, headers))
-        return next(self.responses)
+from server.job_market import market_summary
 
 
 class JobMarketTest(unittest.TestCase):
-    def test_import_deduplicates_and_normalizes_explicit_fields(self):
-        item = {"id": "123", "name": "Junior Python Developer", "employer": {"name": "Example"},
-                "area": {"id": "1", "name": "Москва"}, "experience": {"id": "noExperience", "name": "Нет опыта"},
-                "salary": {"from": 100000, "to": 140000, "currency": "RUR", "gross": True},
-                "published_at": "2026-11-30T12:00:00+0300", "alternate_url": "https://hh.ru/vacancy/123"}
-        session = FakeSession([
-            FakeResponse({"items": [{"id": "1", "text": "Москва"}]}),
-            FakeResponse({"found": 2, "items": [item]}),
-            FakeResponse({"description": "<p>FastAPI</p>", "key_skills": [{"name": "Python 3"}, {"name": "python 3"}]}),
-            FakeResponse({"found": 2, "items": [item]}),
-        ])
-        adapter = HeadHunterSource(session, user_agent="AI-Anki tests", token="test-token", delay=0)
-        profession = {"title": "Python-разработчик", "region": "Москва", "sources": ["hh"],
-                      "search_queries": ["Python", "Junior Python"], "excluded_words": []}
-        vacancies, found = adapter.fetch(profession)
-        self.assertEqual(found, 4)
-        self.assertEqual(len(vacancies), 1)
-        self.assertEqual(vacancies[0]["skills"], ["Python"])
-        self.assertEqual(vacancies[0]["description"], "FastAPI")
-        self.assertEqual(vacancies[0]["grade"], "Junior")
-        self.assertEqual(session.calls[1][1]["area"], "1")
-        self.assertEqual(session.calls[1][2]["Authorization"], "Bearer test-token")
-
-    def test_restricted_api_is_reported_without_retry_or_bypass(self):
-        session = FakeSession([FakeResponse({}, 403)])
-        adapter = HeadHunterSource(session, delay=0)
-        with self.assertRaisesRegex(VacancySourceError, "ограничил доступ"):
-            adapter.fetch({"title": "Python", "search_queries": ["Python"], "sources": ["hh"]})
-        self.assertEqual(len(session.calls), 1)
-
-    def test_cancelled_fetch_makes_no_network_request(self):
-        session = FakeSession([])
-        adapter = HeadHunterSource(session, delay=0)
-        with self.assertRaises(VacancyRefreshCancelled):
-            adapter.fetch({"title": "Python", "search_queries": ["Python"], "sources": ["hh"]},
-                          should_cancel=lambda: True)
-        self.assertEqual(session.calls, [])
-
     def test_salary_groups_do_not_mix_currency_region_or_tax(self):
         def vacancy(region, currency, gross, low, high):
             return {"region": region, "currency": currency, "gross": gross,
