@@ -9,6 +9,7 @@ from statistics import median
 
 from app.deck import Card, ChatMessage, Deck
 from app.ollama_client import _loads_llm_json
+from server.job_market import development_stacks
 from server.syllabus import get_syllabus
 
 
@@ -26,6 +27,13 @@ HR_QUESTIONS = [
     ("Вспомните ошибку в работе. Как вы обнаружили её, исправили и предотвратили повторение?",
      "Оцени ответственность, диагностику, исправление и профилактику. Не наказывай за сам факт ошибки."),
 ]
+
+
+def goal_profession_conflict(position: str, profession_title: str) -> bool:
+    """Flag an explicit language mismatch without rejecting generic job titles."""
+    requested = development_stacks(position)
+    linked = development_stacks(profession_title)
+    return bool(requested and linked and requested.isdisjoint(linked))
 
 
 def relevant_vacancies(goal: dict, vacancies: list[dict]) -> list[dict]:

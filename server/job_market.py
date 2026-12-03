@@ -54,6 +54,10 @@ _LANGUAGE_TITLES = {
 }
 
 
+def development_stacks(text: str) -> set[str]:
+    return {language for language, pattern in _LANGUAGE_TITLES.items() if pattern.search(text or "")}
+
+
 def title_matches_profession(vacancy_title: str, profession_title: str) -> bool:
     """Keep language developer tracks focused on development roles in that stack."""
     if not _DEVELOPER_ROLE.search(profession_title):

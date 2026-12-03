@@ -9,7 +9,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.deck import Card
-from server.interview_scenarios import build_report, build_scenario, public_session, salary_signal, relevant_vacancies
+from server.interview_scenarios import (build_report, build_scenario, goal_profession_conflict,
+                                        public_session, salary_signal, relevant_vacancies)
 from server.interview_plans import attach_srs_progress, build_plan
 from server.syllabus import get_syllabus
 from server.interview_training import build_router
@@ -20,6 +21,47 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class InterviewScenarioTest(unittest.TestCase):
+    def test_goal_profession_conflict_only_flags_explicit_stack_mismatch(self):
+        self.assertTrue(goal_profession_conflict("разработчик python", "PHP-разработчик"))
+        self.assertFalse(goal_profession_conflict("Python-разработчик", "Python-разработчик"))
+        self.assertFalse(goal_profession_conflict("Backend-разработчик", "PHP-разработчик"))
+        self.assertFalse(goal_profession_conflict("разработчик Python и PHP", "PHP-разработчик"))
+
+    def test_legacy_python_goal_linked_to_php_must_be_corrected(self):
+        with TemporaryDirectory() as temp:
+            store = InterviewTrainingStore(Path(temp) / "training.db", ROOT / "decks" / "tracks.json")
+            ctx = SimpleNamespace(user=SimpleNamespace(id=1, is_admin=False))
+            services = SimpleNamespace(root=ROOT, data_dir=Path(temp))
+            app = FastAPI()
+            with patch("server.interview_training.InterviewTrainingStore", return_value=store):
+                app.include_router(build_router(services, lambda: ctx))
+            client = TestClient(app)
+            try:
+                wrong_goal = {"profession_id": "track:php", "position": "разработчик python", "grade": "Middle"}
+                self.assertEqual(client.post("/api/interview-training/goals", json=wrong_goal).status_code, 422)
+                legacy = store.add_goal(1, "track:php", {"position": "разработчик python", "grade": "Middle"})
+                goal_id = legacy["id"]
+                listed = client.get("/api/interview-training/goals").json()["goals"][0]
+                self.assertEqual(listed["profession_title"], "PHP-разработчик")
+                self.assertTrue(listed["profession_mismatch"])
+                self.assertEqual(client.post("/api/interview-training/sessions", json={"goal_id": goal_id}).status_code, 409)
+                self.assertEqual(client.put(f"/api/interview-training/goals/{goal_id}", json=wrong_goal).status_code, 422)
+
+                store.add_session(1, goal_id, {"status": "completed", "profession_id": "track:php",
+                                               "questions": [{"card": {"question": "PHP question"}}],
+                                               "report": {"gaps": ["PHP"]}})
+                corrected = client.put(f"/api/interview-training/goals/{goal_id}", json={
+                    "profession_id": "track:python", "position": "разработчик python", "grade": "Middle"})
+                self.assertEqual(corrected.status_code, 200)
+                self.assertFalse(client.get("/api/interview-training/goals").json()["goals"][0]["profession_mismatch"])
+                self.assertEqual(client.post("/api/interview-training/sessions", json={
+                    "goal_id": goal_id, "format": "weak_topics"}).status_code, 422)
+                started = client.post("/api/interview-training/sessions", json={"goal_id": goal_id})
+                self.assertEqual(started.status_code, 201)
+                self.assertEqual(store.session(1, started.json()["session"]["id"])["profession_id"], "track:python")
+            finally:
+                store.db.close()
+
     def test_report_matrix_only_claims_tested_competencies(self):
         questions = []
         for topic, score in (("SQL", 30), ("Python", 70), ("API", 90)):

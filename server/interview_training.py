@@ -15,7 +15,8 @@ from server.interview_training_store import InterviewTrainingStore, SEED_COMPANY
 from server.hh_public import HeadHunterPublicSource
 from server.job_market import VacancyRefreshCancelled, VacancySourceError, market_summary
 from server.hh_oauth import HeadHunterOAuth
-from server.interview_scenarios import _ai_questions, build_report, build_scenario, public_session
+from server.interview_scenarios import (_ai_questions, build_report, build_scenario,
+                                        goal_profession_conflict, public_session)
 from server.interview_training_store import utc_now
 from app.deck import Card
 from app.deck import ChatMessage
@@ -160,6 +161,18 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
     hh_auth = HeadHunterOAuth(store)
     worker = WorkerClient()
     refresh_lock = threading.Lock()
+
+    def public_goal(user_id: int, goal: dict) -> dict:
+        profession = store.get_profession(user_id, goal["profession_id"])
+        title = profession["title"] if profession else ""
+        return {**goal, "profession_title": title,
+                "profession_mismatch": goal_profession_conflict(goal.get("position") or "", title)}
+
+    def ensure_goal_profession(position: str, profession: dict, status_code: int = 422) -> None:
+        if goal_profession_conflict(position, profession["title"]):
+            raise HTTPException(status_code,
+                                f"Должность «{position}» не соответствует профессии «{profession['title']}». "
+                                "Выберите правильную профессию в карьерной цели.")
 
     def forget_plan_progress(ctx: UserContext, plan_ids: list[str]) -> None:
         if not hasattr(ctx, "progress"):
@@ -352,7 +365,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
 
     @router.get("/goals")
     def goals(ctx: UserContext = Depends(current_ctx)) -> dict:
-        return {"goals": store.goals(ctx.user.id)}
+        return {"goals": [public_goal(ctx.user.id, goal) for goal in store.goals(ctx.user.id)]}
 
     @router.get("/companies")
     def companies(ctx: UserContext = Depends(current_ctx)) -> dict:
@@ -750,6 +763,9 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
 
     @router.post("/goals", status_code=201)
     def create_goal(body: CareerGoalInput, ctx: UserContext = Depends(current_ctx)) -> dict:
+        profession = store.get_profession(ctx.user.id, body.profession_id)
+        if profession:
+            ensure_goal_profession(body.position, profession)
         try:
             goal = store.add_goal(ctx.user.id, body.profession_id, body.model_dump(exclude={"profession_id"}))
         except ValueError as exc:
@@ -761,6 +777,9 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         existing = store.goal(ctx.user.id, goal_id)
         if existing is None:
             raise HTTPException(404, "Карьерная цель не найдена")
+        profession = store.get_profession(ctx.user.id, body.profession_id)
+        if profession:
+            ensure_goal_profession(body.position, profession)
         payload = body.model_dump(exclude={"profession_id"})
         for key in ("resume_filename", "resume_uploaded_at", "resume_analysis", "resume_analyzed_at"):
             if key in existing:
@@ -859,10 +878,12 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         profession = store.get_profession(ctx.user.id, goal["profession_id"])
         if profession is None:
             raise HTTPException(404, "Профессия не найдена")
+        ensure_goal_profession(goal.get("position") or "", profession, 409)
         company_profile = next((item for item in store.companies()
                                 if item["name"].casefold() == (goal.get("target_company") or "").casefold()), None)
         completed_sessions = [item for item in store.sessions(ctx.user.id, limit=1000)
-                              if item["goal_id"] == body.goal_id and item["status"] == "completed"]
+                              if item["goal_id"] == body.goal_id and item["status"] == "completed"
+                              and item.get("profession_id") == profession["id"]]
         previous = next((item for item in completed_sessions if item.get("format") in ("full", "express")),
                         completed_sessions[0] if completed_sessions else None)
         excluded = [item["card"]["question"] for item in previous["questions"]] if previous else []

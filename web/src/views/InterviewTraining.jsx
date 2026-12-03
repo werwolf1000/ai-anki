@@ -58,6 +58,7 @@ export default function InterviewTraining({ navigate, user, config }) {
   }, []);
   useEffect(() => { load(); }, [load]);
   const activeMarketProfession = marketProfession || professions?.[0]?.id || "";
+  const activeGoal = goals?.find((goal) => goal.id === selectedGoal) || goals?.[0];
   useEffect(() => {
     if (tab !== "market" || !activeMarketProfession) return;
     setMarket(null);
@@ -238,9 +239,11 @@ export default function InterviewTraining({ navigate, user, config }) {
     : tab === "statistics" ? <InterviewStatistics onOpen={openTraining} />
     : tab === "new" ? !goals ? <Spinner className="h-6 w-6" /> : <section className="max-w-2xl space-y-5 rounded-2xl border border-white/10 bg-ink-900 p-5">
       <h2 className="text-xl font-semibold">Новое собеседование</h2>
-      {goals.length ? <><label className="block text-sm text-zinc-300">Карьерная цель<select value={selectedGoal || goals[0].id} onChange={(e) => setSelectedGoal(e.target.value)}
+      {goals.length ? <><label className="block text-sm text-zinc-300">Карьерная цель<select value={activeGoal?.id || ""} onChange={(e) => setSelectedGoal(e.target.value)}
         className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white">
-        {goals.map((goal) => <option key={goal.id} value={goal.id}>{goal.position || professions.find((p) => p.id === goal.profession_id)?.title} · {goal.grade}</option>)}</select></label>
+        {goals.map((goal) => <option key={goal.id} value={goal.id}>{goal.profession_title || "Профессия не найдена"} — {goal.position || "без уточнения должности"} · {goal.grade}</option>)}</select></label>
+        <p className="text-sm text-zinc-400">Вопросы будут выбраны из профессии «{activeGoal?.profession_title || "не найдена"}».</p>
+        {activeGoal?.profession_mismatch && <p role="alert" className="rounded-xl bg-amber-400/10 p-3 text-sm text-amber-200">Должность «{activeGoal.position}» связана с профессией «{activeGoal.profession_title}». Измените профессию в карьерной цели. <button className="underline" onClick={() => setTab("goals")}>Открыть карьерные цели</button></p>}
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includePractice} onChange={(e) => setIncludePractice(e.target.checked)} />Добавить задачу с кодом, если она есть в треке</label>
         <div className="grid gap-3 sm:grid-cols-2"><label className="text-sm text-zinc-300">Длина собеседования<select value={trainingFormat} onChange={(e) => setTrainingFormat(e.target.value)} className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white">
           <option value="full">Полное</option><option value="express">Экспресс, до 3 вопросов</option>
@@ -250,7 +253,7 @@ export default function InterviewTraining({ navigate, user, config }) {
         <fieldset className="space-y-2"><legend className="text-sm text-zinc-300">Выбранные секции (пусто — все)</legend><div className="flex flex-wrap gap-x-4 gap-y-2">{[["hr", "HR"], ["technical", "Техническая"], ["practice", "Код"], ["algorithm", "Алгоритмы"], ["debug", "Отладка"], ["review", "Code Review"], ["design", "System Design"]].map(([kind, label]) =>
           <label key={kind} className="flex items-center gap-1 text-sm"><input type="checkbox" checked={selectedSections.includes(kind)} onChange={(e) => setSelectedSections((current) => e.target.checked ? [...current, kind] : current.filter((item) => item !== kind))} />{label}</label>)}</div></fieldset>
         <p className="text-sm text-zinc-400">Сценарий использует требования уже загруженных вакансий и вопросы учебного трека. При отсутствии вакансий тренировка всё равно доступна.</p>
-        <button className="btn-primary" disabled={starting} onClick={() => startTraining(selectedGoal || goals[0].id)}>{starting ? "Готовим вопросы…" : "Начать тренировку"}</button></>
+        <button className="btn-primary" disabled={starting || activeGoal?.profession_mismatch} onClick={() => startTraining(activeGoal.id)}>{starting ? "Готовим вопросы…" : "Начать тренировку"}</button></>
         : <><p className="text-sm text-zinc-400">Сначала создайте карьерную цель.</p><button className="btn-primary" onClick={() => setTab("goals")}>Добавить цель</button></>}</section>
     : tab === "history" ? !sessions ? <Spinner className="h-6 w-6" /> : <section className="space-y-4"><h2 className="text-xl font-semibold">История тренировок</h2>
       {sessions.length ? sessions.map((item) => <article key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-ink-900 p-4">

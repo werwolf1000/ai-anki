@@ -11,7 +11,7 @@ const empty = (professionId = "") => ({ profession_id: professionId, position: "
 export default function CareerGoals({ professions, onStart }) {
   const [goals, setGoals] = useState(null);
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState(empty(professions[0]?.id));
+  const [form, setForm] = useState(empty());
   const [busy, setBusy] = useState(false);
   const [resumeBusy, setResumeBusy] = useState("");
   const [error, setError] = useState("");
@@ -21,7 +21,7 @@ export default function CareerGoals({ professions, onStart }) {
 
   function open(goal = null) {
     setEditing(goal || { id: null });
-    setForm(goal ? { ...goal, desired_salary: goal.desired_salary ?? "", tech_stack: (goal.tech_stack || []).join(", ") } : empty(professions[0]?.id));
+    setForm(goal ? { ...goal, desired_salary: goal.desired_salary ?? "", tech_stack: (goal.tech_stack || []).join(", ") } : empty());
     setError("");
   }
 
@@ -32,6 +32,7 @@ export default function CareerGoals({ professions, onStart }) {
     const body = { ...form, desired_salary: form.desired_salary === "" ? null : Number(form.desired_salary),
       tech_stack: form.tech_stack.split(",").map((s) => s.trim()).filter(Boolean) };
     delete body.id; delete body.created_at; delete body.updated_at;
+    delete body.profession_title; delete body.profession_mismatch;
     try {
       if (editing.id) await api(`/api/interview-training/goals/${editing.id}`, { method: "PUT", body });
       else await api("/api/interview-training/goals", { method: "POST", body });
@@ -88,6 +89,7 @@ export default function CareerGoals({ professions, onStart }) {
         <label className="block text-sm text-zinc-300">Профессия<select value={form.profession_id} required
           onChange={(e) => setForm((current) => ({ ...current, profession_id: e.target.value }))}
           className="mt-1 block w-full rounded-lg border border-white/10 bg-ink-950 px-3 py-2 text-white">
+          <option value="" disabled>Выберите профессию для вопросов</option>
           {professions.map((profession) => <option key={profession.id} value={profession.id}>{profession.title}</option>)}</select></label>
         {field("position", "Желаемая должность")}
         <label className="block text-sm text-zinc-300">Грейд<select value={form.grade}
@@ -118,10 +120,12 @@ export default function CareerGoals({ professions, onStart }) {
     </form>}
     {!goals ? <Spinner className="h-6 w-6" /> : goals.length ? <div className="grid gap-3 md:grid-cols-2">{goals.map((goal) => <article key={goal.id} className="rounded-2xl border border-white/10 bg-ink-900 p-5">
       <div className="flex justify-between gap-2"><div><h3 className="text-lg font-semibold">{goal.position || professions.find((p) => p.id === goal.profession_id)?.title || "Профессия"}</h3>
+        <p className="mt-1 text-sm text-violet-300">Вопросы по профессии: {goal.profession_title || "не найдена"}</p>
         <p className="mt-1 text-sm text-zinc-400">{goal.grade}{goal.region ? ` · ${goal.region}` : ""}{goal.target_company ? ` · ${goal.target_company}` : ""}</p></div>
         <div className="flex"><button className="btn-icon" onClick={() => open(goal)} title="Изменить" aria-label="Изменить цель"><Pencil className="h-4 w-4" /></button>
           <button className="btn-icon" onClick={() => remove(goal)} title="Удалить" aria-label="Удалить цель"><Trash2 className="h-4 w-4" /></button></div></div>
       {goal.desired_salary != null && <p className="mt-3 text-sm text-zinc-300">Ожидание: {goal.desired_salary.toLocaleString("ru-RU")} {goal.currency}</p>}
+      {goal.profession_mismatch && <p role="alert" className="mt-3 rounded-lg bg-amber-400/10 p-3 text-sm text-amber-200">Должность и профессия для вопросов не совпадают. Нажмите «Изменить цель» и выберите нужную профессию.</p>}
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-zinc-400">
         <label className="btn-ghost cursor-pointer">{resumeBusy === goal.id ? "Обрабатываем…" : "Загрузить PDF, DOCX или TXT"}
           <input type="file" accept=".pdf,.docx,.txt" className="sr-only" disabled={resumeBusy === goal.id} onChange={(e) => uploadResume(goal, e.target.files?.[0])} /></label>
@@ -133,7 +137,7 @@ export default function CareerGoals({ professions, onStart }) {
         <p className="text-xs text-violet-300">Анализ ИИ по тексту резюме</p><p className="mt-1 text-zinc-300">{goal.resume_analysis.summary}</p>
         {goal.resume_analysis.skills?.length > 0 && <p className="mt-2 text-zinc-400">Заявленные навыки: {goal.resume_analysis.skills.join(", ")}</p>}
         {goal.resume_analysis.questions_to_verify?.length > 0 && <p className="mt-2 text-zinc-400">Проверить на интервью: {goal.resume_analysis.questions_to_verify.join("; ")}</p>}</div>}
-      {onStart && <button className="btn-primary mt-4" onClick={() => onStart(goal)}>Начать тренировку</button>}
+      {onStart && <button className="btn-primary mt-4" disabled={goal.profession_mismatch} onClick={() => onStart(goal)}>Начать тренировку</button>}
     </article>)}</div> : <p className="rounded-xl border border-white/10 bg-ink-900 p-5 text-sm text-zinc-400">Целей пока нет. Добавьте первую для настройки тренировки.</p>}
   </div>;
 }
