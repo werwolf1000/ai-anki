@@ -62,10 +62,17 @@ def build_plan(services, session: dict, profession: dict, *, days: int,
         lesson = None
         lesson_book = None
         for candidate in syllabi:
-            lesson = _match_lesson(topic, candidate.lesson_titles())
+            lesson = next((name for name in candidate.lesson_titles()
+                           if name.casefold().strip() == topic.casefold().strip()), None)
             if lesson:
                 lesson_book = candidate
                 break
+        if lesson_book is None:
+            for candidate in syllabi:
+                lesson = _match_lesson(topic, candidate.lesson_titles())
+                if lesson:
+                    lesson_book = candidate
+                    break
         deck_ids = books.deck_ids(lesson_book or syllabus) if books and (lesson_book or syllabus) else {}
         first_day = min(days, 1 + index * 2)
         materials = []

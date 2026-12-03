@@ -175,6 +175,7 @@ def save_syllabus(sy: Syllabus) -> None:
 
 
 BOOK_FILE = re.compile(r"^book-(.+?)(?:-live-coding)?$")
+MARKET_FILE = re.compile(r"^market-(.+)$")
 
 
 def syllabus_for(deck_id: str, name: str, paths: list[str] | None = None) -> Syllabus | None:
@@ -183,6 +184,12 @@ def syllabus_for(deck_id: str, name: str, paths: list[str] | None = None) -> Syl
         m = BOOK_FILE.match(Path(p).stem)
         if m:
             hit = next((s for s in books if s.id == m[1]), None)
+            if hit:
+                return hit
+    for p in paths or []:  # дополнительное пособие не должно совпасть с широкой программой DevOps
+        m = MARKET_FILE.match(Path(p).stem)
+        if m:
+            hit = next((s for s in books if s.id == f"market_{m[1]}"), None)
             if hit:
                 return hit
     hay = " ".join([deck_id, name, *(Path(p).stem for p in (paths or []))]).lower()

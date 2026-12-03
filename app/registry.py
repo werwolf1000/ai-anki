@@ -148,6 +148,8 @@ class DeckRegistry:
             located = self._locate_deck_file(fname)
             if located:
                 path, scope = located
+                if scope == "builtin" and fname in SKIP_STANDALONE:
+                    continue  # remove stale catalog entries that were scanned by older versions
                 stable_id = deck_id_for_path(path, scope=scope)
                 new_path = str(path.resolve())
                 if entry.deck_id != stable_id:

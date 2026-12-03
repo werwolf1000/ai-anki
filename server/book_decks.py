@@ -454,7 +454,7 @@ class BookDecks:
         """Создать колоды для программ, у которых их ещё нет; обновить порядок тем и названия у остальных."""
         for sy in all_syllabi():
             try:
-                if (sy.id not in self.state["built"] or not self.paths(sy)[0].exists()
+                if (sy.id.startswith("market_") or sy.id not in self.state["built"] or not self.paths(sy)[0].exists()
                         or (sy.track and self.state.get("track_books", {}).get(sy.id) != 1)):
                     self.build(sy)
                 else:

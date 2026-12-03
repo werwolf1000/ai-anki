@@ -11,7 +11,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.registry import DeckRegistry
+from app.registry import DeckRegistry, deck_id_for_path
 from app.progress import ProgressStore
 from decks.generate_market_guides import GUIDES, build
 from server.book_decks import BookDecks
@@ -19,7 +19,7 @@ from server.interview_plans import build_plan
 from server.interview_scenarios import _track_cards
 from server.interview_training_store import InterviewTrainingStore
 from server.market_guides import bundled_article
-from server.syllabus import get_syllabus
+from server.syllabus import get_syllabus, syllabus_for
 from server.textbook import build_router
 from server.tracks import TrackStore, build_router as tracks_router
 
@@ -34,7 +34,9 @@ class MarketGuidesTest(unittest.TestCase):
             with self.subTest(slug=slug):
                 syllabus = get_syllabus(f"market_{slug}")
                 self.assertIsNotNone(syllabus)
-                self.assertIn(syllabus.id, tracks[slug]["supplement_books"])
+                linked = ["php", "python", "nodejs", "go", "devops"] if slug == "data" else [slug]
+                self.assertTrue(all(syllabus.id in tracks[track]["supplement_books"] for track in linked))
+                self.assertEqual(syllabus_for("", "", [f"market-{slug}.json"]).id, syllabus.id)
                 deck = json.loads((ROOT / "decks" / f"market-{slug}.json").read_text(encoding="utf-8"))
                 self.assertEqual(deck, build(slug))
                 self.assertEqual(set(syllabus.lesson_titles()), set(deck["articles"]))
@@ -72,8 +74,9 @@ class MarketGuidesTest(unittest.TestCase):
                     app.include_router(tracks_router(services, lambda: ctx))
                 client = TestClient(app)
                 track = client.get("/api/tracks/python").json()
-                self.assertEqual(track["supplement_books"][0]["id"], "market_python")
-                self.assertEqual(track["supplement_books"][0]["decks"], ids)
+                python_book = next(book for book in track["supplement_books"] if book["id"] == "market_python")
+                self.assertEqual(python_book["decks"], ids)
+                self.assertIn("market_data", {book["id"] for book in track["supplement_books"]})
                 book = client.get(f"/api/textbook/{ids['qa']}")
                 self.assertEqual(book.status_code, 200)
                 self.assertTrue(all(topic["has_article"] for topic in book.json()["topics"]))
@@ -87,8 +90,8 @@ class MarketGuidesTest(unittest.TestCase):
                 store = InterviewTrainingStore(Path(temp) / "training.db", ROOT / "decks" / "tracks.json")
                 try:
                     profession = store.get_profession(1, "track:python")
-                    self.assertEqual(profession["supplement_books"][0]["id"], "market_python")
-                    self.assertIn(topic, profession["supplement_books"][0]["topics"])
+                    python_book = next(book for book in profession["supplement_books"] if book["id"] == "market_python")
+                    self.assertIn(topic, python_book["topics"])
                     theory, practice = _track_cards(SimpleNamespace(root=ROOT), profession)
                     self.assertTrue(any(card.topic == topic for card in theory))
                     self.assertTrue(any(card.topic == topic for card in practice))
@@ -103,3 +106,35 @@ class MarketGuidesTest(unittest.TestCase):
                 finally:
                     store.db.close()
                     track_store._db.close()
+
+    def test_stale_tracks_catalog_entry_is_removed_and_devops_book_is_filled(self):
+        with TemporaryDirectory() as temp:
+            with patch.dict(os.environ, {"AI_ANKI_SYLLABUS_DIR": str(Path(temp) / "syllabus")}):
+                registry = DeckRegistry(Path(temp) / "registry.json", ROOT / "decks", Path(temp) / "decks")
+                registry.load()
+                tracks_path = ROOT / "decks" / "tracks.json"
+                registry._add_file_entry(tracks_path, name="Tracks", scope="builtin")
+                registry.save()
+                registry.load()
+                self.assertIsNone(registry.get(deck_id_for_path(tracks_path, scope="builtin")))
+
+                services = SimpleNamespace(root=ROOT, data_dir=Path(temp), registry=registry,
+                                           load_deck=registry.load_deck, _deck_cache={}, _contexts={})
+                books = BookDecks(services)
+                sy = get_syllabus("market_devops")
+                qa_path, live_path = books.paths(sy)
+                books._write(qa_path, {"cards": [], "retired_ids": []})
+                books._write(live_path, {"cards": [], "retired_ids": []})
+                books.state["built"][sy.id] = "previous-release"
+                with patch("server.book_decks.all_syllabi", return_value=[sy]):
+                    books.ensure_all()
+                self.assertEqual(len(books._read(qa_path)["cards"]), 2)
+                self.assertEqual(len(books._read(live_path)["cards"]), 1)
+                source = registry.find_by_path(ROOT / "decks" / "market-devops.json")
+                self.assertIn(source.deck_id, books.hidden())
+                self.assertNotIn(books.deck_ids(sy)["qa"], books.hidden())
+                data_sy = get_syllabus("market_data")
+                books.build(data_sy)
+                data_qa, data_live = books.paths(data_sy)
+                self.assertEqual(len(books._read(data_qa)["cards"]), 14)
+                self.assertEqual(len(books._read(data_live)["cards"]), 7)
