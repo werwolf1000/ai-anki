@@ -1,0 +1,8 @@
+title: OpenSearch
+match: tech-opensearch
+kind: code
+lang: json
+# 1. Основы и принципы
+Elasticsearch и OpenSearch: поиск из Go
+# 2. Применение и эксплуатация
+OpenSearch: безопасность индексов и эксплуатация кластера

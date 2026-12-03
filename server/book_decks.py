@@ -31,8 +31,9 @@ import numpy as np
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.registry import deck_id_for_path, legacy_deck_id
 from server.card_targets import QA_TARGET, LIVE_TARGET, PROFESSION_QA_TARGET, PROFESSION_LIVE_TARGET, card_targets
-from server.syllabus import Chapter, Syllabus, all_syllabi, get_syllabus, save_syllabus, stems, syllabus_for
+from server.syllabus import Chapter, LEGACY_MARKET_IDS, Syllabus, all_syllabi, get_syllabus, save_syllabus, stems, syllabus_for
 
 STATE_VERSION = 1
 CARD_FIELDS = ("question", "reference", "card_type", "code", "task", "language", "answer_mode", "image", "image_alt")
@@ -318,7 +319,9 @@ class BookDecks:
         return out
 
     def hidden(self) -> set[str]:
-        return set(self.state.get("hidden", []))
+        old_books = {entry.deck_id for entry in self.services.registry.entries
+                     if Path(entry.primary_path).stem.removesuffix("-live-coding").removeprefix("book-") in LEGACY_MARKET_IDS}
+        return set(self.state.get("hidden", [])) | old_books
 
     # — сборка и перенос —
 
@@ -418,11 +421,22 @@ class BookDecks:
                 self._write(path, data)
                 entry = self._entry_for(path, data["name"])
                 old = migrations.get(str(path), set())
+                ids = {c["id"] for c in data.get("cards", [])}
                 if sy.track:
-                    ids = {c["id"] for c in data.get("cards", [])}
                     # Прогресс мог быть получен в прежнем учебнике языка или в общей колоде профессии.
                     for previous in self.services.registry.entries:
                         if previous.deck_id == entry.deck_id or not Path(previous.primary_path).name.startswith("book-"):
+                            continue
+                        if any(c.get("id") in ids for c in self._read(Path(previous.primary_path)).get("cards", [])):
+                            old.add(previous.deck_id)
+                if sy.id.startswith("tech_"):
+                    # Исходные market-колоды удалены из поставки, но история повторений
+                    # могла остаться под их прежними идентификаторами.
+                    for slug in ("data", "python", "php", "go", "devops"):
+                        old_path = self.services.root / "decks" / f"market-{slug}.json"
+                        old.update((deck_id_for_path(old_path, scope="builtin"), legacy_deck_id(old_path)))
+                    for previous in self.services.registry.entries:
+                        if Path(previous.primary_path).stem.removesuffix("-live-coding").removeprefix("book-") not in LEGACY_MARKET_IDS:
                             continue
                         if any(c.get("id") in ids for c in self._read(Path(previous.primary_path)).get("cards", [])):
                             old.add(previous.deck_id)
@@ -454,7 +468,7 @@ class BookDecks:
         """Создать колоды для программ, у которых их ещё нет; обновить порядок тем и названия у остальных."""
         for sy in all_syllabi():
             try:
-                if (sy.id.startswith("market_") or sy.id not in self.state["built"] or not self.paths(sy)[0].exists()
+                if (sy.id.startswith("tech_") or sy.id not in self.state["built"] or not self.paths(sy)[0].exists()
                         or (sy.track and self.state.get("track_books", {}).get(sy.id) != 1)):
                     self.build(sy)
                 else:

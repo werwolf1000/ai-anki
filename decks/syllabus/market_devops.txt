@@ -1,6 +1,0 @@
-title: DevOps: технологии из вакансий
-match: market-devops
-kind: code
-lang: bash
-# Мониторинг
-Zabbix: метрики, триггеры и оповещения

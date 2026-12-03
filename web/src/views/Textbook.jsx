@@ -38,7 +38,7 @@ export default function Textbook({ user, decks, reloadDecks, onStart, route = {}
     }
     return out.sort((a, b) => a.title.localeCompare(b.title, "ru"));
   }, [usable]);
-  const marketOptions = options.filter((option) => option.book.startsWith("market_"));
+  const technologyOptions = options.filter((option) => option.book.startsWith("tech_"));
 
   const current = route.book
     ? options.find((o) => o.book === route.book)
@@ -146,10 +146,10 @@ export default function Textbook({ user, decks, reloadDecks, onStart, route = {}
         </div>
       </header>
 
-      {marketOptions.length > 0 && <section className="glass p-4 sm:p-5">
-        <h2 className="font-semibold">Дополнительные пособия по требованиям вакансий</h2>
-        <p className="mt-1 text-sm text-zinc-400">Отдельные уроки и колоды по базам данных, очередям и другим востребованным навыкам.</p>
-        <div className="mt-3 flex flex-wrap gap-2">{marketOptions.map((option) => <button key={option.key}
+      {technologyOptions.length > 0 && <section className="glass p-4 sm:p-5">
+        <h2 className="font-semibold">Учебники по технологиям</h2>
+        <p className="mt-1 text-sm text-zinc-400">У каждой технологии свой учебник, колода вопросов и практические задания.</p>
+        <div className="mt-3 flex flex-wrap gap-2">{technologyOptions.map((option) => <button key={option.key}
           className={`rounded-lg border px-3 py-2 text-left text-sm transition-colors ${current?.key === option.key ? "border-violet-400/50 bg-violet-400/15 text-white" : "border-white/10 text-zinc-300 hover:border-violet-400/40 hover:text-white"}`}
           onClick={() => navigate(place(option))}>{option.title}</button>)}</div>
       </section>}

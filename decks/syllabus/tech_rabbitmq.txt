@@ -1,0 +1,8 @@
+title: RabbitMQ
+match: tech-rabbitmq
+kind: code
+lang: bash
+# 1. Основы и принципы
+RabbitMQ: очереди, подтверждения и повторы
+# 2. Применение и эксплуатация
+RabbitMQ: маршрутизация и dead-letter очереди

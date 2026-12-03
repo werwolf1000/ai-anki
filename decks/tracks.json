@@ -23,7 +23,7 @@
         "pro-php.json",
         "pro-php-live-coding.json"
       ],
-      "supplement_books": ["market_data", "market_php"],
+      "supplement_books": ["tech_databases", "tech_mysql", "tech_postgresql", "tech_redis", "tech_rabbitmq", "tech_kafka", "tech_elasticsearch", "tech_opensearch", "tech_docker", "tech_yii2"],
       "related": [
         "php8-plus.json",
         "php-live-coding.json",
@@ -51,7 +51,7 @@
         "pro-python.json",
         "pro-python-live-coding.json"
       ],
-      "supplement_books": ["market_data", "market_python"],
+      "supplement_books": ["tech_databases", "tech_postgresql", "tech_redis", "tech_celery", "tech_rabbitmq", "tech_kafka", "tech_clickhouse", "tech_elasticsearch", "tech_opensearch", "tech_docker", "tech_drf"],
       "related": [
         "python-basics.json",
         "python-live-coding.json",
@@ -82,7 +82,7 @@
         "pro-nodejs.json",
         "pro-nodejs-live-coding.json"
       ],
-      "supplement_books": ["market_data"],
+      "supplement_books": ["tech_databases", "tech_mysql", "tech_postgresql", "tech_redis", "tech_rabbitmq", "tech_kafka", "tech_elasticsearch", "tech_opensearch", "tech_docker"],
       "related": [],
       "subjects": [
         "Event loop и асинхронность",
@@ -105,7 +105,7 @@
         "pro-go.json",
         "pro-go-live-coding.json"
       ],
-      "supplement_books": ["market_data", "market_go"],
+      "supplement_books": ["tech_databases", "tech_mysql", "tech_postgresql", "tech_redis", "tech_rabbitmq", "tech_kafka", "tech_clickhouse", "tech_elasticsearch", "tech_opensearch", "tech_docker"],
       "related": [
         "go-basics.json",
         "go-live-coding.json"
@@ -131,7 +131,7 @@
         "pro-devops.json",
         "pro-devops-live-coding.json"
       ],
-      "supplement_books": ["market_data", "market_devops"],
+      "supplement_books": ["tech_databases", "tech_mysql", "tech_postgresql", "tech_redis", "tech_rabbitmq", "tech_kafka", "tech_clickhouse", "tech_elasticsearch", "tech_opensearch", "tech_docker", "tech_zabbix"],
       "related": [],
       "subjects": [
         "Linux и Bash",

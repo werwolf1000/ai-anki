@@ -92,7 +92,7 @@ def _track_cards(services, profession: dict) -> tuple[list[Card], list[Card]]:
     track = next((item for item in manifest["tracks"] if item["id"] == profession.get("track_id")), None)
     if track:
         for filename in [*track.get("decks", []),
-                         *(f"market-{book_id.removeprefix('market_')}.json"
+                         *(f"tech-{book_id.removeprefix('tech_')}.json"
                            for book_id in track.get("supplement_books", []))]:
             path = Path(services.root) / "decks" / filename
             if path.is_file():

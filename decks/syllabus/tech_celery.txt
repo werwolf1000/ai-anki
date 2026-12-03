@@ -1,0 +1,8 @@
+title: Celery
+match: tech-celery
+kind: code
+lang: python
+# 1. Основы и принципы
+Celery и RabbitMQ: надёжные фоновые задачи
+# 2. Применение и эксплуатация
+Celery: маршрутизация задач, повторы и наблюдаемость

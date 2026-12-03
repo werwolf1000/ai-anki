@@ -1,0 +1,8 @@
+title: Yii2
+match: tech-yii2
+kind: code
+lang: php
+# 1. Основы и принципы
+Yii2: ActiveRecord, миграции и безопасность
+# 2. Применение и эксплуатация
+Yii2: формы, RBAC и REST API

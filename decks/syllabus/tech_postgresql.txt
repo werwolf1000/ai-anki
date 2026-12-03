@@ -1,0 +1,8 @@
+title: PostgreSQL
+match: tech-postgresql
+kind: code
+lang: sql
+# 1. Основы и принципы
+PostgreSQL: схемы, EXPLAIN и конкурентный доступ
+# 2. Применение и эксплуатация
+PostgreSQL: индексы, VACUUM и резервное копирование

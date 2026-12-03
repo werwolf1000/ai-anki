@@ -1,0 +1,8 @@
+title: Kafka
+match: tech-kafka
+kind: code
+lang: bash
+# 1. Основы и принципы
+Kafka: топики, партиции и группы потребителей
+# 2. Применение и эксплуатация
+Kafka: схемы событий, consumer lag и восстановление

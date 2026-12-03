@@ -308,8 +308,8 @@ function TrackDetail({ trackId, decks, onBack, onStart, onRead, onBook, onDeck, 
       )}
 
       {t.supplement_books?.length > 0 && <section className="glass space-y-4 p-5 sm:p-6">
-        <div><h2 className="flex items-center gap-2 font-semibold"><BookOpenText className="h-5 w-5 text-violet-300" /> Дополнительные пособия по вакансиям</h2>
-          <p className="mt-1 text-sm text-zinc-400">Отдельные темы по навыкам из сохранённой выборки вакансий.</p></div>
+        <div><h2 className="flex items-center gap-2 font-semibold"><BookOpenText className="h-5 w-5 text-violet-300" /> Учебники по технологиям</h2>
+          <p className="mt-1 text-sm text-zinc-400">Отдельные уроки, вопросы и задания по связанным с профессией технологиям.</p></div>
         {t.supplement_books.map((book) => <div key={book.id} className="rounded-xl border border-white/10 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{book.title}</h3><button className="btn-ghost" onClick={() => onBook(book.id)}>Открыть пособие</button></div>
           <div className="mt-3 space-y-2">{book.chapters.flatMap((chapter) => chapter.lessons).map((lesson) => <div key={lesson.title} className="flex flex-wrap items-center gap-2 text-sm">

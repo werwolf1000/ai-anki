@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SYLLABUS_DIR = Path(__file__).resolve().parent.parent / "decks" / "syllabus"
+LEGACY_MARKET_IDS = frozenset({"market_data", "market_python", "market_php", "market_go", "market_devops"})
 
 
 def override_dir() -> Path:
@@ -138,10 +139,14 @@ def all_syllabi(directory: Path = SYLLABUS_DIR) -> list[Syllabus]:
     """Программы: встроенные, перекрытые правками из <data>/syllabus (по id)."""
     books: dict[str, Syllabus] = {}
     for path in sorted(directory.glob("*.txt")):
+        if path.stem in LEGACY_MARKET_IDS:
+            continue
         books[path.stem] = _read(path)
     over = override_dir()
     if directory == SYLLABUS_DIR and over.is_dir():
         for path in sorted(over.glob("*.txt")):
+            if path.stem in LEGACY_MARKET_IDS:
+                continue
             try:
                 sy = copy(_read(path))
             except (OSError, ValueError):
@@ -175,7 +180,7 @@ def save_syllabus(sy: Syllabus) -> None:
 
 
 BOOK_FILE = re.compile(r"^book-(.+?)(?:-live-coding)?$")
-MARKET_FILE = re.compile(r"^market-(.+)$")
+TECH_FILE = re.compile(r"^tech-(.+)$")
 
 
 def syllabus_for(deck_id: str, name: str, paths: list[str] | None = None) -> Syllabus | None:
@@ -186,10 +191,11 @@ def syllabus_for(deck_id: str, name: str, paths: list[str] | None = None) -> Syl
             hit = next((s for s in books if s.id == m[1]), None)
             if hit:
                 return hit
-    for p in paths or []:  # дополнительное пособие не должно совпасть с широкой программой DevOps
-        m = MARKET_FILE.match(Path(p).stem)
+    for p in paths or []:  # отдельный учебник не должен совпасть с широкой программой профессии
+        stem = Path(p).stem
+        m = TECH_FILE.match(stem)
         if m:
-            hit = next((s for s in books if s.id == f"market_{m[1]}"), None)
+            hit = next((s for s in books if s.id == "tech_" + m[1]), None)
             if hit:
                 return hit
     hay = " ".join([deck_id, name, *(Path(p).stem for p in (paths or []))]).lower()

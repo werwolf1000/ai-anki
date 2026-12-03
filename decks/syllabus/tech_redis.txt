@@ -1,0 +1,8 @@
+title: Redis
+match: tech-redis
+kind: code
+lang: bash
+# 1. Основы и принципы
+Redis: структуры данных, TTL и инвалидация
+# 2. Применение и эксплуатация
+Redis: кэш и инвалидация в Python API

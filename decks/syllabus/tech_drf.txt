@@ -1,0 +1,8 @@
+title: Django REST Framework
+match: tech-drf
+kind: code
+lang: python
+# 1. Основы и принципы
+Django REST Framework: сериализация и права
+# 2. Применение и эксплуатация
+Django REST Framework: ViewSet, фильтрация и тесты API

@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from server.card_targets import card_targets
-from server.market_guides import bundled_article
+from server.bundled_books import bundled_article
 from server.kb_sources import SOURCES, deck_vocab, sources_for_deck
 from server.knowledge import ARTICLE_SYSTEM, ASK_SYSTEM, ThinkFilter, format_context, hybrid_search
 from server.services import AppServices, UserContext
@@ -300,7 +300,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         key = sy.key if sy else deck_id
         marks = read_marks(ctx).get(key, {})
         written = services.knowledge.articles_for_deck(key)
-        if sy and sy.id.startswith("market_"):
+        if sy and sy.id.startswith("tech_"):
             written |= {lesson for lesson in sy.lesson_titles()
                         if bundled_article(services.root, sy, lesson)}
         topics = []

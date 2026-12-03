@@ -1,0 +1,8 @@
+title: Docker
+match: tech-docker
+kind: code
+lang: dockerfile
+# 1. Основы и принципы
+Docker: образы, Dockerfile и воспроизводимая сборка
+# 2. Применение и эксплуатация
+Docker Compose: сети, тома и запуск сервисов

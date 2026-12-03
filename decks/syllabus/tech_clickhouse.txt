@@ -1,0 +1,8 @@
+title: ClickHouse
+match: tech-clickhouse
+kind: code
+lang: sql
+# 1. Основы и принципы
+ClickHouse: аналитические запросы из Python
+# 2. Применение и эксплуатация
+ClickHouse: аналитика из Go

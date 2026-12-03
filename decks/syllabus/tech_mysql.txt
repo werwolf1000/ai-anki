@@ -1,0 +1,8 @@
+title: MySQL
+match: tech-mysql
+kind: code
+lang: sql
+# 1. Основы и принципы
+MySQL: InnoDB, индексы и блокировки
+# 2. Применение и эксплуатация
+MySQL: репликация, бэкапы и миграции

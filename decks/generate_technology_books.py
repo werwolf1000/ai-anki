@@ -1,12 +1,14 @@
-"""Authored supplements for skills missing from profession curricula in the saved HH sample.
+"""Build standalone technology textbooks from authored lessons and cards.
 
-Run from the repository root: python -m decks.generate_market_guides
+Run from the repository root: python -m decks.generate_technology_books
 """
 from __future__ import annotations
 
 import hashlib
 import json
 from pathlib import Path
+
+from decks.technology_extra import EXTRAS
 
 
 GUIDES = {
@@ -127,7 +129,7 @@ Offset показывает позицию чтения, но его фикса�
         ],
     },
     "python": {
-        "name": "Python: технологии из вакансий", "language": "python", "lessons": [
+        "name": "Python", "language": "python", "lessons": [
             {
                 "topic": "Redis: кэш и инвалидация в Python API",
                 "article": """## Зачем нужен кэш
@@ -195,7 +197,7 @@ ClickHouse предназначен для аналитических чтени
         ],
     },
     "php": {
-        "name": "PHP: технологии из вакансий", "language": "php", "lessons": [
+        "name": "PHP", "language": "php", "lessons": [
             {
                 "topic": "1С-Битрикс: компоненты, D7 и кеширование",
                 "article": """## Структура и данные
@@ -231,7 +233,7 @@ ActiveRecord удобно связывает таблицу и объект, н�
         ],
     },
     "go": {
-        "name": "Go: технологии из вакансий", "language": "go", "lessons": [
+        "name": "Go", "language": "go", "lessons": [
             {
                 "topic": "Elasticsearch и OpenSearch: поиск из Go",
                 "article": """## Индекс и запрос
@@ -267,7 +269,7 @@ ClickHouse хорошо работает с потоками событий и �
         ],
     },
     "devops": {
-        "name": "DevOps: технологии из вакансий", "language": "bash", "lessons": [
+        "name": "DevOps", "language": "bash", "lessons": [
             {
                 "topic": "Zabbix: метрики, триггеры и оповещения",
                 "article": """## Модель мониторинга
@@ -289,7 +291,7 @@ ClickHouse хорошо работает с потоками событий и �
 }
 
 
-def build(slug: str) -> dict:
+def _legacy_build(slug: str) -> dict:
     guide = GUIDES[slug]
     cards = []
     articles = {}
@@ -310,7 +312,62 @@ def build(slug: str) -> dict:
             "articles": articles, "cards": cards}
 
 
+BOOKS = {
+    "databases": ("Основы баз данных", "sql", [("data", "Базы данных:"), ("data", "SQL:")]),
+    "mysql": ("MySQL", "sql", [("data", "MySQL:")]),
+    "postgresql": ("PostgreSQL", "sql", [("data", "PostgreSQL:")]),
+    "redis": ("Redis", "bash", [("data", "Redis:"), ("python", "Redis:")]),
+    "celery": ("Celery", "python", [("python", "Celery")]),
+    "rabbitmq": ("RabbitMQ", "bash", [("data", "RabbitMQ:")]),
+    "kafka": ("Kafka", "bash", [("data", "Kafka:")]),
+    "clickhouse": ("ClickHouse", "sql", [("python", "ClickHouse:"), ("go", "ClickHouse:")]),
+    "elasticsearch": ("Elasticsearch", "json", [("go", "Elasticsearch")]),
+    "opensearch": ("OpenSearch", "json", [("go", "Elasticsearch")]),
+    "docker": ("Docker", "dockerfile", []),
+    "drf": ("Django REST Framework", "python", [("python", "Django REST Framework:")]),
+    "yii2": ("Yii2", "php", [("php", "Yii2:")]),
+    "zabbix": ("Zabbix", "bash", [("devops", "Zabbix:")]),
+}
+
+
+def build(slug: str) -> dict:
+    title, language, inherited = BOOKS[slug]
+    articles = {}
+    cards = []
+    for source, prefix in inherited:
+        legacy = _legacy_build(source)
+        topic = next(name for name in legacy["articles"] if name.startswith(prefix))
+        articles[topic] = legacy["articles"][topic]
+        cards.extend(card.copy() for card in legacy["cards"] if card["topic"] == topic)
+    for lesson in EXTRAS.get(slug, []):
+        topic = lesson["topic"]
+        articles[topic] = lesson["article"].strip()
+        for index, (question, reference) in enumerate(lesson["qa"]):
+            identity = f"technology:{slug}:{topic}:qa:{index}"
+            cards.append({"id": hashlib.sha256(identity.encode()).hexdigest()[:24],
+                          "topic": topic, "question": question, "reference": reference,
+                          "card_type": "text"})
+        question, reference, code_language = lesson["practice"]
+        identity = f"technology:{slug}:{topic}:practice"
+        cards.append({"id": hashlib.sha256(identity.encode()).hexdigest()[:24],
+                      "topic": topic, "question": question, "reference": reference,
+                      "card_type": "live_code", "language": code_language})
+    if len(articles) < 2 or len(cards) != len(articles) * 3:
+        raise ValueError(f"{slug}: expected at least two lessons with three cards each")
+    return {"name": title, "language": language, "articles": articles, "cards": cards}
+
+
+def syllabus_text(slug: str) -> str:
+    title, language, _ = BOOKS[slug]
+    topics = list(build(slug)["articles"])
+    return (f"title: {title}\nmatch: tech-{slug}\nkind: code\nlang: {language}\n"
+            f"# 1. Основы и принципы\n{topics[0]}\n"
+            f"# 2. Применение и эксплуатация\n" + "\n".join(topics[1:]) + "\n")
+
+
 if __name__ == "__main__":
-    for name in GUIDES:
-        path = Path(__file__).parent / f"market-{name}.json"
-        path.write_text(json.dumps(build(name), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    root = Path(__file__).parent
+    for name in BOOKS:
+        (root / f"tech-{name}.json").write_text(
+            json.dumps(build(name), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        (root / "syllabus" / f"tech_{name}.txt").write_text(syllabus_text(name), encoding="utf-8")

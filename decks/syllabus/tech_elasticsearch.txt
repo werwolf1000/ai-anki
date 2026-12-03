@@ -1,0 +1,8 @@
+title: Elasticsearch
+match: tech-elasticsearch
+kind: code
+lang: json
+# 1. Основы и принципы
+Elasticsearch и OpenSearch: поиск из Go
+# 2. Применение и эксплуатация
+Elasticsearch: mapping, анализаторы и релевантность
