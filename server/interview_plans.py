@@ -32,9 +32,9 @@ def build_plan(services, session: dict, profession: dict, *, days: int,
     if not gaps:
         gaps = competencies[:2]
     syllabus = get_syllabus(profession.get("book_id")) if profession.get("book_id") else None
-    lessons = syllabus.lesson_titles() if syllabus else []
+    syllabi = [sy for sy in [syllabus, *(get_syllabus(item["id"])
+                            for item in profession.get("supplement_books", []))] if sy]
     books = getattr(services, "books", None)
-    deck_ids = books.deck_ids(syllabus) if books and syllabus else {}
     usage = [0] * (days + 1)
     tasks = []
     today = datetime.now(timezone.utc).date()
@@ -44,6 +44,7 @@ def build_plan(services, session: dict, profession: dict, *, days: int,
 
     def add_task(kind: str, title: str, topic: str, estimate: int, earliest: int,
                  *, lesson: str | None = None, deck_id: str | None = None,
+                 book_id: str | None = None,
                  materials: list[dict] | None = None, videos: list[dict] | None = None) -> None:
         candidates = list(range(min(days, earliest), days + 1))
         eligible = [day for day in candidates if usage[day] + estimate <= minutes_per_day]
@@ -52,13 +53,20 @@ def build_plan(services, session: dict, profession: dict, *, days: int,
         tasks.append({"id": secrets.token_hex(8), "day": day,
                       "date": (start_date + timedelta(days=day - 1)).isoformat(),
                       "kind": kind, "title": title, "topic": topic, "minutes": estimate,
-                      "book_id": syllabus.id if syllabus and lesson else None,
+                      "book_id": book_id if lesson else None,
                       "lesson": lesson, "deck_id": deck_id, "materials": materials or [],
                       "videos": videos or [], "done": False, "done_at": None})
 
     for index, gap in enumerate(gaps[:8]):
         topic = gap["name"]
-        lesson = _match_lesson(topic, lessons)
+        lesson = None
+        lesson_book = None
+        for candidate in syllabi:
+            lesson = _match_lesson(topic, candidate.lesson_titles())
+            if lesson:
+                lesson_book = candidate
+                break
+        deck_ids = books.deck_ids(lesson_book or syllabus) if books and (lesson_book or syllabus) else {}
         first_day = min(days, 1 + index * 2)
         materials = []
         knowledge = getattr(services, "knowledge", None)
@@ -72,9 +80,9 @@ def build_plan(services, session: dict, profession: dict, *, days: int,
                 pass
         videos = []
         library = getattr(services, "videos", None)
-        if library and syllabus and lesson:
+        if library and lesson_book and lesson:
             try:
-                for link in library.links(syllabus.key, lesson)["pin"][:3]:
+                for link in library.links(lesson_book.key, lesson)["pin"][:3]:
                     video = library.get(link["video"])
                     if video:
                         videos.append({"id": link["video"], "title": video["title"], "start": link["start"]})
@@ -82,21 +90,21 @@ def build_plan(services, session: dict, profession: dict, *, days: int,
                 pass
         if lesson:
             add_task("lesson", f"Изучить урок «{lesson}»", topic, 25, first_day,
-                     lesson=lesson, materials=materials, videos=videos)
+                     lesson=lesson, book_id=lesson_book.id, materials=materials, videos=videos)
         else:
             add_task("review", f"Разобрать ответы по теме «{topic}»", topic, 20, first_day,
                      materials=materials)
         if deck_ids.get("qa"):
             add_task("cards", f"Повторить карточки: {topic}", topic, 15, min(days, first_day + 1),
-                     lesson=lesson, deck_id=deck_ids["qa"])
+                     lesson=lesson, book_id=lesson_book.id, deck_id=deck_ids["qa"])
         if deck_ids.get("live") and gap["score"] < 60:
             add_task("practice", f"Выполнить задачу с кодом: {topic}", topic, 30, min(days, first_day + 2),
-                     lesson=lesson, deck_id=deck_ids["live"])
+                     lesson=lesson, book_id=lesson_book.id, deck_id=deck_ids["live"])
         if lesson and deck_ids.get("qa"):
             add_task("mini_interview", f"Мини-собеседование: {topic}", topic, 30,
-                     min(days, first_day + 4), lesson=lesson, deck_id=deck_ids["qa"])
+                     min(days, first_day + 4), lesson=lesson, book_id=lesson_book.id, deck_id=deck_ids["qa"])
         add_task("repeat", f"Повторить тему «{topic}»", topic, 15, min(days, first_day + 7),
-                 lesson=lesson, deck_id=deck_ids.get("qa"))
+                 lesson=lesson, book_id=lesson_book.id if lesson_book else None, deck_id=deck_ids.get("qa"))
     add_task("interview", "Пройти повторное собеседование", "Итог", 45, days)
     tasks.sort(key=lambda item: (item["day"], item["kind"]))
     return {"version": 1, "profession_title": session["profession_title"],

@@ -1,0 +1,7 @@
+title: PHP: технологии из вакансий
+match: market-php
+kind: code
+lang: php
+# Корпоративные CMS и фреймворки
+1С-Битрикс: компоненты, D7 и кеширование
+Yii2: ActiveRecord, миграции и безопасность

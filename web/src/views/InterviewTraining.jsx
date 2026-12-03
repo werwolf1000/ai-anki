@@ -385,6 +385,13 @@ export default function InterviewTraining({ navigate, user, config }) {
         <p className="mt-3 text-sm text-zinc-400">Поиск: {joined(profession.search_queries) || "не задан"}</p>
         {profession.region && <p className="mt-1 text-xs text-zinc-500">Регион: {profession.region}</p>}
         {profession.book_id && <button className="mt-4 flex items-center gap-2 text-sm text-violet-300 hover:text-white" onClick={() => navigate({ view: "textbook", book: profession.book_id })}><BookOpenText className="h-4 w-4" /> Открыть учебник</button>}
+        {profession.supplement_books?.length > 0 && <div className="mt-4 space-y-2 border-t border-white/10 pt-4">
+          <p className="text-sm font-medium text-zinc-300">Дополнительные темы по требованиям вакансий</p>
+          {profession.supplement_books.map((book) => <div key={book.id} className="space-y-1">
+            <button className="flex items-center gap-2 text-sm text-violet-300 hover:text-white" onClick={() => navigate({ view: "textbook", book: book.id })}><BookOpenText className="h-4 w-4" /> {book.title}</button>
+            <div className="flex flex-wrap gap-x-3 gap-y-1">{book.topics.map((topic) => <button key={topic} className="text-left text-xs text-zinc-400 hover:text-white" onClick={() => navigate({ view: "textbook", book: book.id, lesson: topic })}>{topic}</button>)}</div>
+          </div>)}
+        </div>}
       </article>)}</div>
     </div>}
   </div>;

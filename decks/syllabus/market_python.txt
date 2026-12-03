@@ -1,0 +1,10 @@
+title: Python: технологии из вакансий
+match: market-python
+kind: code
+lang: python
+# Backend и интеграции
+Redis: кэш и инвалидация в Python API
+Celery и RabbitMQ: надёжные фоновые задачи
+Django REST Framework: сериализация и права
+# Данные
+ClickHouse: аналитические запросы из Python

@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from server.card_targets import card_targets
+from server.market_guides import bundled_article
 from server.kb_sources import SOURCES, deck_vocab, sources_for_deck
 from server.knowledge import ARTICLE_SYSTEM, ASK_SYSTEM, ThinkFilter, format_context, hybrid_search
 from server.services import AppServices, UserContext
@@ -299,6 +300,9 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         key = sy.key if sy else deck_id
         marks = read_marks(ctx).get(key, {})
         written = services.knowledge.articles_for_deck(key)
+        if sy and sy.id.startswith("market_"):
+            written |= {lesson for lesson in sy.lesson_titles()
+                        if bundled_article(services.root, sy, lesson)}
         topics = []
         books = getattr(services, "books", None)
         decks = books.deck_ids(sy) if (sy and books) else {}
@@ -376,7 +380,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         qa_id = books.deck_ids(sy).get("qa") if books else None
         entry = services.registry.get(qa_id) if qa_id else None
         parts = []
-        art = services.knowledge.get_article(sy.key, lesson)
+        art = services.knowledge.get_article(sy.key, lesson) or bundled_article(services.root, sy, lesson)
         if art:
             parts.append("СТАТЬЯ УРОКА:\n" + art["content"][:6000])
         if entry:
@@ -455,7 +459,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
     @r.get("/api/textbook/{deck_id}/article")
     def get_article(deck_id: str, topic: str, ctx: UserContext = Depends(current_ctx)) -> dict:
         key = entry_key(deck_id)
-        art = services.knowledge.get_article(key, topic)
+        art = services.knowledge.get_article(key, topic) or bundled_article(services.root, book_of(services.registry.get(deck_id)), topic)
         marks = read_marks(ctx).get(key, {})
         return {"article": art, "read_at": marks.get(topic)}
 
@@ -594,7 +598,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         if cards is None:
             raise HTTPException(404, "В учебнике нет такой темы")
         key = book_key(entry)
-        cached = services.knowledge.get_article(key, topic)
+        cached = services.knowledge.get_article(key, topic) or bundled_article(services.root, book_of(entry), topic)
         if cached and not body.regenerate:
             srcs = attach_videos(entry, deck, topic, cards, cached)
 
@@ -663,7 +667,8 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
                 if entry is None:
                     batch.done += 1
                     continue
-                if not regenerate and services.knowledge.get_article(book_key(entry), topic):
+                if not regenerate and (services.knowledge.get_article(book_key(entry), topic)
+                                       or bundled_article(services.root, book_of(entry), topic)):
                     batch.done += 1
                     continue
                 batch.current = f"{entry.name} › {topic}"

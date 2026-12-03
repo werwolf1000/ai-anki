@@ -23,6 +23,7 @@
         "pro-php.json",
         "pro-php-live-coding.json"
       ],
+      "supplement_books": ["market_php"],
       "related": [
         "php8-plus.json",
         "php-live-coding.json",
@@ -50,6 +51,7 @@
         "pro-python.json",
         "pro-python-live-coding.json"
       ],
+      "supplement_books": ["market_python"],
       "related": [
         "python-basics.json",
         "python-live-coding.json",
@@ -102,6 +104,7 @@
         "pro-go.json",
         "pro-go-live-coding.json"
       ],
+      "supplement_books": ["market_go"],
       "related": [
         "go-basics.json",
         "go-live-coding.json"
@@ -127,6 +130,7 @@
         "pro-devops.json",
         "pro-devops-live-coding.json"
       ],
+      "supplement_books": ["market_devops"],
       "related": [],
       "subjects": [
         "Linux и Bash",

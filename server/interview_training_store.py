@@ -11,7 +11,7 @@ from pathlib import Path
 
 from server.interview_scenarios import SESSION_GOAL_FIELDS
 from server.job_market import title_matches_profession
-from server.syllabus import track_syllabus
+from server.syllabus import get_syllabus, track_syllabus
 
 SEED_COMPANIES = ("Яндекс", "Ozon", "Т-Банк", "VK", "Avito")
 SEED_COMPANY_IDS = {f"company:{name.casefold()}" for name in SEED_COMPANIES}
@@ -233,6 +233,9 @@ class InterviewTrainingStore:
                     "grades": ["Intern", "Junior", "Junior+", "Middle", "Middle+", "Senior", "Lead"],
                     "book_id": book.id if book else "",
                     "decks": track.get("decks", []),
+                    "supplement_books": [{"id": sy.id, "title": sy.title, "topics": sy.lesson_titles()}
+                                         for book_id in track.get("supplement_books", [])
+                                         if (sy := get_syllabus(book_id))],
                     "sources": ["hh"],
                     "last_updated_at": None,
                 }

@@ -79,20 +79,25 @@ def _track_cards(services, profession: dict) -> tuple[list[Card], list[Card]]:
     syllabus = get_syllabus(book_id) if book_id else None
     books = getattr(services, "books", None)
     if syllabus and books:
-        for key, target in (("qa", theory), ("live", practice)):
-            entry = services.registry.get(books.deck_ids(syllabus).get(key, ""))
-            if entry:
-                target.extend(services.load_deck(entry).cards)
+        for sy in [syllabus, *(get_syllabus(item["id"]) for item in profession.get("supplement_books", []))]:
+            if not sy:
+                continue
+            for key, target in (("qa", theory), ("live", practice)):
+                entry = services.registry.get(books.deck_ids(sy).get(key, ""))
+                if entry:
+                    target.extend(services.load_deck(entry).cards)
     if theory:
         return theory, practice
     manifest = json.loads((Path(services.root) / "decks" / "tracks.json").read_text(encoding="utf-8"))
     track = next((item for item in manifest["tracks"] if item["id"] == profession.get("track_id")), None)
     if track:
-        for filename in track.get("decks", []):
+        for filename in [*track.get("decks", []),
+                         *(f"market-{book_id.removeprefix('market_')}.json"
+                           for book_id in track.get("supplement_books", []))]:
             path = Path(services.root) / "decks" / filename
             if path.is_file():
-                target = practice if "live-coding" in filename else theory
-                target.extend(Deck.load_json(path).cards)
+                for card in Deck.load_json(path).cards:
+                    (practice if card.is_live_code else theory).append(card)
     return theory, practice
 
 

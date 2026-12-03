@@ -20,7 +20,7 @@ from app.deck import Card, ChatMessage
 from app.ollama_client import _loads_llm_json
 from app.registry import deck_id_for_path
 from server.services import AppServices, UserContext
-from server.syllabus import track_syllabus, syllabus_for
+from server.syllabus import get_syllabus, track_syllabus, syllabus_for
 
 
 def _now() -> datetime:
@@ -320,16 +320,21 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         cert = store.certificate(ctx.user.id, track["id"])
         sy = track_syllabus(track["id"])
         books = getattr(services, "books", None)
-        book = None
-        if sy and books:
-            counts = books.lesson_counts(sy)
-            book = {"id": sy.id, "title": sy.title, "is_code": sy.is_code,
-                    "decks": books.deck_ids(sy), "lessons": len(counts), "chapter_count": len(sy.chapters)}
+        def book_info(book_sy):
+            counts = books.lesson_counts(book_sy)
+            result = {"id": book_sy.id, "title": book_sy.title, "is_code": book_sy.is_code,
+                      "decks": books.deck_ids(book_sy), "lessons": len(counts),
+                      "chapter_count": len(book_sy.chapters)}
             if with_decks:
-                book["chapters"] = [
+                result["chapters"] = [
                     {"title": ch.title, "lessons": [{"title": ls, **counts[ls]} for ls in ch.lessons]}
-                    for ch in sy.chapters
+                    for ch in book_sy.chapters
                 ]
+            return result
+
+        book = book_info(sy) if sy and books else None
+        supplements = [book_info(extra) for book_id in track.get("supplement_books", [])
+                       if books and (extra := get_syllabus(book_id))]
         out = {
             "id": track["id"],
             "title": track["title"],
@@ -338,6 +343,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
             "language": track["language"],
             "subjects": [ch.title for ch in sy.chapters] if sy else track["subjects"],
             "book": book,
+            "supplement_books": supplements,
             "requirements": req,
             "eligible": all(v["done"] for v in req.values()),
             "certificate": public_certificate(cert) if cert else None,

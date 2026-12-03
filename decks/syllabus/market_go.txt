@@ -1,0 +1,7 @@
+title: Go: технологии из вакансий
+match: market-go
+kind: code
+lang: go
+# Поиск и аналитическое хранение
+Elasticsearch и OpenSearch: поиск из Go
+ClickHouse: аналитика из Go
