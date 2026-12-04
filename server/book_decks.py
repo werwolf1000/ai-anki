@@ -668,6 +668,7 @@ class BookDecks:
             elif op == "chapter.delete":
                 ch = chapter(body.chapter)
                 for ls in list(ch.lessons):
+                    sy.lesson_details.pop(ls, None)
                     self._delete_lesson_data(sy, ls)
                 chapters.remove(ch)
             elif op == "chapter.move":
@@ -682,10 +683,13 @@ class BookDecks:
                 ch, i = lesson_place(body.lesson)
                 if title != body.lesson:
                     ch.lessons[i] = title
+                    if body.lesson in sy.lesson_details:
+                        sy.lesson_details[title] = sy.lesson_details.pop(body.lesson)
                     self._rename_lesson_data(sy, body.lesson, title)
             elif op == "lesson.delete":
                 ch, i = lesson_place(body.lesson)
                 ch.lessons.pop(i)
+                sy.lesson_details.pop(body.lesson, None)
                 self._delete_lesson_data(sy, body.lesson)
             elif op == "lesson.move":
                 ch, i = lesson_place(body.lesson)
@@ -985,7 +989,9 @@ def build_router(services, current_ctx) -> APIRouter:
             "targets": card_targets(sy),
             "decks": books.deck_ids(sy),
             "chapters": [
-                {"title": ch.title, "lessons": [{"title": ls, **counts.get(ls, {"qa": 0, "live": 0})} for ls in ch.lessons]}
+                {"title": ch.title, "description": ch.description,
+                 "lessons": [{"title": ls, "description": sy.lesson_details.get(ls, ""),
+                              **counts.get(ls, {"qa": 0, "live": 0})} for ls in ch.lessons]}
                 for ch in sy.chapters
             ],
         }

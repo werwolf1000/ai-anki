@@ -38,6 +38,7 @@ def override_dir() -> Path:
 class Chapter:
     title: str
     lessons: list[str] = field(default_factory=list)
+    description: str = ""
 
 
 @dataclass
@@ -50,6 +51,7 @@ class Syllabus:
     lang: str = ""
     track: str = ""  # учебник профессии: id трека из decks/tracks.json
     edited: bool = False  # есть правки из интерфейса (файл в <data>/syllabus)
+    lesson_details: dict[str, str] = field(default_factory=dict)
 
     @property
     def key(self) -> str:
@@ -85,13 +87,17 @@ class Syllabus:
         body = []
         for ch in self.chapters:
             body.append(f"# {ch.title}")
-            body.extend(ch.lessons)
+            if ch.description:
+                body.append(f"> {ch.description}")
+            body.extend(f"{lesson} :: {self.lesson_details[lesson]}" if self.lesson_details.get(lesson) else lesson
+                        for lesson in ch.lessons)
         return "\n".join(head + body) + "\n"
 
 
 def parse_syllabus(sid: str, text: str) -> Syllabus:
     title, match, kind, lang, track, chapters = sid, "", "theory", "", "", []
     seen: set[str] = set()
+    details: dict[str, str] = {}
     for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith("//"):
@@ -111,16 +117,25 @@ def parse_syllabus(sid: str, text: str) -> Syllabus:
                 lang = value
         elif line.startswith("#"):
             chapters.append(Chapter(line.lstrip("#").strip()))
+        elif line.startswith("> "):
+            if not chapters or chapters[-1].lessons:
+                raise ValueError(f"{sid}: описание раздела вне начала главы")
+            chapters[-1].description = line[2:].strip()
         else:
             if not chapters:
                 raise ValueError(f"{sid}: урок «{line}» вне главы")
+            lesson, separator, description = line.partition(" :: ")
+            line = lesson.strip()
             if line in seen:
                 raise ValueError(f"{sid}: урок «{line}» повторяется")
             seen.add(line)
             chapters[-1].lessons.append(line)
+            if separator:
+                details[line] = description.strip()
     if not match:
         raise ValueError(f"{sid}: нет строки match:")
-    return Syllabus(sid, title, match, chapters, kind=kind, lang=lang, track=track)
+    return Syllabus(sid, title, match, chapters, kind=kind, lang=lang, track=track,
+                    lesson_details=details)
 
 
 _cache: dict[str, tuple[float, Syllabus]] = {}

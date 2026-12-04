@@ -34,7 +34,7 @@ def _remove(root: Tag, selectors: str) -> None:
             tag.decompose()
 
 
-def _language(pre: Tag) -> str:
+def _language(pre: Tag, default_lang: str = "python") -> str:
     nodes = [pre, *list(pre.parents)[:3]]
     code = pre.find("code")
     if code is not None:
@@ -47,10 +47,12 @@ def _language(pre: Tag) -> str:
             match = re.fullmatch(r"(?:language|highlight)-([\w+-]+)", cls, re.I)
             if match:
                 lang = match[1].lower()
-                if lang in {"default", "ipython", "ipython3", "python", "pycon", "python3"}:
+                if lang == "default":
+                    return "pycon" if re.search(r"(?m)^\s*(>>>|In \[\d+\]:)", pre.get_text()) else default_lang
+                if lang in {"ipython", "ipython3", "python", "pycon", "python3"}:
                     return "pycon" if re.search(r"(?m)^\s*(>>>|In \[\d+\]:)", pre.get_text()) else "python"
                 return {"none": "text", "py": "python", "sh": "bash"}.get(lang, lang)
-    return "pycon" if re.search(r"(?m)^\s*(>>>|In \[\d+\]:)", pre.get_text()) else "python"
+    return "pycon" if re.search(r"(?m)^\s*(>>>|In \[\d+\]:)", pre.get_text()) else default_lang
 
 
 def _link(href: str, base: str) -> str:
@@ -58,7 +60,7 @@ def _link(href: str, base: str) -> str:
     return absolute if urlsplit(absolute).scheme in {"http", "https"} else ""
 
 
-def _table(node: Tag, base: str) -> str:
+def _table(node: Tag, base: str, default_lang: str) -> str:
     """Сохраняем заголовки и строки DataFrame/API-таблиц, включая индекс."""
     rows = []
     header = False
@@ -68,7 +70,7 @@ def _table(node: Tag, base: str) -> str:
             continue
         if not rows:
             header = any(cell.name == "th" for cell in cells)
-        rows.append([re.sub(r"\s+", " ", _children(cell, base)).strip().replace("|", "\\|") for cell in cells])
+        rows.append([re.sub(r"\s+", " ", _children(cell, base, default_lang)).strip().replace("|", "\\|") for cell in cells])
     if not rows:
         return ""
     width = max(map(len, rows))
@@ -77,15 +79,15 @@ def _table(node: Tag, base: str) -> str:
     lines = ["| " + " | ".join(row + [""] * (width - len(row))) + " |" for row in rows]
     lines.insert(1, "| " + " | ".join(["---"] * width) + " |")
     caption = node.find("caption")
-    title = _children(caption, base).strip() + "\n\n" if caption else ""
+    title = _children(caption, base, default_lang).strip() + "\n\n" if caption else ""
     return "\n\n" + title + "\n".join(lines) + "\n\n"
 
 
-def _children(node: Tag, base: str) -> str:
-    return "".join(_render(child, base) for child in node.children)
+def _children(node: Tag, base: str, default_lang: str) -> str:
+    return "".join(_render(child, base, default_lang) for child in node.children)
 
 
-def _render(node, base: str) -> str:
+def _render(node, base: str, default_lang: str) -> str:
     if isinstance(node, Comment):
         return ""
     if isinstance(node, NavigableString):
@@ -95,16 +97,16 @@ def _render(node, base: str) -> str:
     name = node.name
     if name == "pre":
         code = node.get_text().strip("\n\r")
-        return f"\n\n```{_language(node)}\n{code}\n```\n\n" if code.strip() else ""
+        return f"\n\n```{_language(node, default_lang)}\n{code}\n```\n\n" if code.strip() else ""
     if name == "table":
-        return _table(node, base)
+        return _table(node, base, default_lang)
     if name == "code":
         return "`" + node.get_text().strip() + "`"
     if name in {"h1", "h2", "h3", "h4", "h5", "h6"}:
         title = " ".join(node.get_text(" ").split())
         return "\n\n" + "#" * min(4, max(2, int(name[1]))) + " " + title + "\n\n"
     if name == "a":
-        label = _children(node, base).strip()
+        label = _children(node, base, default_lang).strip()
         href = _link(node.get("href", ""), base) if node.get("href") else ""
         return f"[{label}]({href})" if href and label else label
     if name == "img":
@@ -113,17 +115,18 @@ def _render(node, base: str) -> str:
     if name == "br":
         return "\n"
     if name == "li":
-        return "\n- " + _children(node, base).strip() + "\n"
+        return "\n- " + _children(node, base, default_lang).strip() + "\n"
     if name in {"ul", "ol"}:
-        return "\n\n" + _children(node, base).strip() + "\n\n"
+        return "\n\n" + _children(node, base, default_lang).strip() + "\n\n"
     if name in {"dt", "summary"}:
-        return "\n\n" + _children(node, base).strip() + "\n\n"
-    text = _children(node, base)
+        return "\n\n" + _children(node, base, default_lang).strip() + "\n\n"
+    text = _children(node, base, default_lang)
     return "\n\n" + text.strip() + "\n\n" if name in _BLOCKS else text
 
 
 def _page(html: str | bytes, url: str, title: str, *, site: str,
-          roots: tuple[str, ...], remove: str = "", prepare=None) -> Page:
+          roots: tuple[str, ...], remove: str = "", prepare=None,
+          default_lang: str = "python") -> Page:
     soup = BeautifulSoup(html, "html.parser")
     root = None
     for selector in roots:
@@ -132,16 +135,22 @@ def _page(html: str | bytes, url: str, title: str, *, site: str,
             break
     if root is None:
         raise DocumentationParseError(f"{site}: не найдена статья ({url})")
+    original_heading = root.find("h1")
+    original_title = original_heading.get_text(" ", strip=True) if original_heading else ""
     _remove(root, _CHROME + (", " + remove if remove else ""))
     for anchor in root.select(".toc-backref"):
         anchor.unwrap()
     if prepare is not None:
         prepare(root)
     heading = root.find("h1")
+    if heading is None and original_title:
+        heading = soup.new_tag("h1")
+        heading.string = original_title
+        root.insert(0, heading)
     if heading is None:
         raise DocumentationParseError(f"{site}: отсутствует заголовок статьи ({url})")
     title = f"{site}: {' '.join(heading.get_text(' ').split())}"
-    raw = _render(root, url)
+    raw = _render(root, url, default_lang)
     # Пробелы/пустые строки нормализуем только вне кода.
     parts = re.split(r"(```[\s\S]*?```)", raw)
     for i in range(0, len(parts), 2):
@@ -228,10 +237,56 @@ def parse_sqlalchemy(html: str | bytes, url: str, title: str = "") -> Page:
                  remove=".docs-navigation, .top, .sql-link")
 
 
+def _promote_first_h2(root: Tag) -> None:
+    """MySQL использует h2/h3, PostgreSQL — h2 как заголовок статьи."""
+    heading = root.select_one(".titlepage h2, .titlepage h3, .titlepage h4, h2")
+    if heading is not None:
+        heading.name = "h1"
+
+
+def _technology_parser(site: str, roots: tuple[str, ...], lang: str,
+                       remove: str = "", prepare=None):
+    def parse(html: str | bytes, url: str, title: str = "") -> Page:
+        return _page(html, url, title, site=site, roots=roots, remove=remove,
+                     prepare=prepare, default_lang=lang)
+    return parse
+
+
+# Селекторы привязаны к контейнеру статьи конкретной официальной документации.
+# Если шаблон сайта изменится, источник покажет ошибку, а не проиндексирует меню.
+TECHNOLOGY_PARSERS = {
+    "mysql": _technology_parser("MySQL", ("#docs-body",), "sql",
+                                ".docs-toc, .docs-article-actions, .note-nav", _promote_first_h2),
+    "postgresql": _technology_parser("PostgreSQL", ("#docContent",), "sql",
+                                     "#docComments, .navheader, .navfooter", _promote_first_h2),
+    "redis": _technology_parser("Redis", ("main.docs section.prose",), "bash",
+                                ".feedback, .edit-on-github"),
+    "celery": _technology_parser("Celery", ("div.body",), "python",
+                                 ".document-nav, .sphinxsidebar"),
+    "rabbitmq": _technology_parser("RabbitMQ", ("article .theme-doc-markdown",), "bash",
+                                   ".theme-doc-footer, .pagination-nav"),
+    "kafka": _technology_parser("Kafka", (".td-content",), "bash",
+                                ".td-page-meta, .td-toc"),
+    "clickhouse": _technology_parser("ClickHouse", ("#content-area",), "sql",
+                                     ".feedback, .page-navigation, .pagination"),
+    "elasticsearch": _technology_parser("Elasticsearch", ("article#markdown-content",), "json",
+                                         ".feedback, .edit-this-page"),
+    "opensearch": _technology_parser("OpenSearch", ("#main-content",), "json",
+                                     ".edit-page, .pagination"),
+    "drf": _technology_parser("Django REST Framework", ("article.md-content__inner",), "python",
+                              ".md-content__button, .md-source-file, .md-feedback"),
+    "yii2": _technology_parser("Yii2", (".guide-content",), "php",
+                               ".guide-nav, .guide-footer"),
+    "zabbix": _technology_parser("Zabbix", (".main-content",), "bash",
+                                 ".page-actions, .dw-page-tools, .dokuwiki__top"),
+}
+
+
 PARSERS = {
     "django": parse_django, "flask": parse_flask, "fastapi": parse_fastapi,
     "numpy": parse_numpy, "pandas": parse_pandas, "matplotlib": parse_matplotlib,
     "sklearn": parse_sklearn, "pytorch": parse_pytorch, "sqlalchemy": parse_sqlalchemy,
+    **TECHNOLOGY_PARSERS,
 }
 
 

@@ -2,7 +2,31 @@ title: Django REST Framework
 match: tech-drf
 kind: code
 lang: python
-# 1. Основы и принципы
-Django REST Framework: сериализация и права
-# 2. Применение и эксплуатация
-Django REST Framework: ViewSet, фильтрация и тесты API
+# 1. Первый REST API
+> Построить API поверх Django с явной сериализацией и маршрутизацией.
+Архитектура Django REST Framework :: Request, Response, serializers, views и routers.
+Установка и первый endpoint :: Настройка DRF и простой APIView.
+Django REST Framework: сериализация и права :: Serializer, валидация, аутентификация и permissions.
+ModelSerializer :: Поля модели, read_only, create/update и проверки данных.
+Ошибки и HTTP-статусы :: ValidationError, исключения и единый формат ответов.
+# 2. Представления и запросы
+> Реализовать CRUD без утечек данных и лишних SQL-запросов.
+Generic views и mixins :: ListCreateAPIView, RetrieveUpdateDestroyAPIView и настройка queryset.
+Django REST Framework: ViewSet, фильтрация и тесты API :: Router, filter backends, пагинация и APIClient.
+Пагинация и сортировка :: PageNumber, LimitOffset, Cursor и стабильность выдачи.
+Оптимизация queryset :: select_related, prefetch_related и проблема N+1.
+Связанные ресурсы :: Nested serializers, поля-ссылки и контроль глубины.
+# 3. Доступ и безопасность
+> Разделить права пользователей и защитить публичные endpoints.
+Аутентификация :: Session, token/JWT-интеграции и CSRF.
+Permissions на уровне объекта :: has_permission, has_object_permission и фильтрация queryset.
+Throttling :: Ограничение частоты и его границы как защиты.
+Валидация и массовые операции :: Поля, уникальность, транзакции и ошибки частичного обновления.
+Версионирование API :: URL/path, Accept header и совместимость клиентов.
+# 4. Поддержка рабочего API
+> Проверять контракт и поведение сервиса при нагрузке и обновлениях.
+Тестирование API :: APIClient, авторизация, ошибки и проверка изоляции пользователей.
+Документирование схемы :: OpenAPI и проверка соответствия реализации.
+Файлы и multipart :: Upload parser, ограничения размера и безопасное хранение.
+Производительность :: Кеш, select_related, размер ответа и измерение SQL-запросов.
+Развёртывание и наблюдаемость :: Логи, метрики ошибок, миграции и план отката.

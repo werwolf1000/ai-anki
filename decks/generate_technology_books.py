@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from decks.technology_curricula import OUTLINES
 from decks.technology_extra import EXTRAS
 
 
@@ -359,10 +360,13 @@ def build(slug: str) -> dict:
 
 def syllabus_text(slug: str) -> str:
     title, language, _ = BOOKS[slug]
-    topics = list(dict.fromkeys(card["topic"] for card in build(slug)["cards"]))
-    return (f"title: {title}\nmatch: tech-{slug}\nkind: code\nlang: {language}\n"
-            f"# 1. Основы и принципы\n{topics[0]}\n"
-            f"# 2. Применение и эксплуатация\n" + "\n".join(topics[1:]) + "\n")
+    outline = OUTLINES[slug].strip()
+    titles = {line.partition(" :: ")[0] for line in outline.splitlines()
+              if line and not line.startswith(("#", ">"))}
+    missing = {card["topic"] for card in build(slug)["cards"]} - titles
+    if missing:
+        raise ValueError(f"{slug}: темы исходных карточек отсутствуют в программе: {sorted(missing)}")
+    return f"title: {title}\nmatch: tech-{slug}\nkind: code\nlang: {language}\n{outline}\n"
 
 
 if __name__ == "__main__":

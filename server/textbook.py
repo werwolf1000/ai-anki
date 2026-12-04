@@ -191,9 +191,11 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
             return []
         selected = [sid for sid in sources_for_deck("", sy.title, sy.lang)
                     if sid in TECHNOLOGY_DOCS or sid == "docker_docs"]
+        if sy.id == "tech_databases":
+            selected.extend(("redis_docs", "clickhouse_docs", "elasticsearch_docs"))
         if sy.id == "tech_celery":
             selected.append("rabbitmq_docs")
-        return selected
+        return list(dict.fromkeys(selected))
 
     def missing_technology_sources(sy) -> list[str]:
         stats = services.knowledge.stats()
@@ -254,7 +256,8 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         sy = book_of(entry)
         chapter = sy.chapter_of(topic) if sy else None
         subject = sy.title if sy else entry.name
-        q = f"{topic}. {chapter + '. ' if chapter else ''}{subject}."
+        detail = sy.lesson_details.get(topic, "") if sy else ""
+        q = f"{topic}. {detail}. {chapter + '. ' if chapter else ''}{subject}."
         if cards:
             q += " " + " ".join(c.question.split("\n")[0][:160] for c in cards[:6])
         return q
@@ -302,8 +305,11 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         )
         system = ARTICLE_SYSTEM.replace("{lang}", deck.language or "")
         if sy:
+            detail = sy.lesson_details.get(topic, "")
+            section = next((c.description for c in sy.chapters if c.title == chapter), "")
             user_prompt = (
-                f"Учебник: {sy.title}\nГлава: {chapter}\nУрок: {topic}\n\n{ctx_text}\n\n"
+                f"Учебник: {sy.title}\nГлава: {chapter}\nЦель раздела: {section}\n"
+                f"Урок: {topic}\nСодержание урока: {detail}\n\n{ctx_text}\n\n"
                 f"Напиши урок учебника «{topic}» (глава «{chapter}»). Раскрой именно эту тему, не пересказывай "
                 "соседние уроки главы. Карточки — ориентир, что должен уметь читатель после урока."
             )
@@ -343,6 +349,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
                     n, live, card_topic = len(cards), 0, main_topic(cards)
                 topics.append({
                     "name": lesson, "chapter": chapter, "cards": n, "live": live, "card_topic": card_topic,
+                    "description": sy.lesson_details.get(lesson, ""),
                     "read_at": marks.get(lesson), "has_article": lesson in written,
                 })
         else:
@@ -360,7 +367,8 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
             "name": entry.name,
             "book": {"id": sy.id, "title": sy.title, "is_code": sy.is_code, "kind": sy.kind, "edited": sy.edited,
                      "track": sy.track, "has_practice": sy.has_practice, "targets": card_targets(sy),
-                     "chapters": [c.title for c in sy.chapters]} if sy else None,
+                     "chapters": [c.title for c in sy.chapters],
+                     "chapter_descriptions": {c.title: c.description for c in sy.chapters if c.description}} if sy else None,
             "decks": decks,
             "topics": topics,
             "sources": [{"id": s, "title": SOURCES[s].title, "url": SOURCES[s].homepage} for s in srcs if s in SOURCES],
@@ -401,10 +409,13 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
 
     def lesson_context(sy, lesson: str) -> str:
         """Материалы урока для генерации карточек: статья (если написана) и фрагменты документации."""
+        if sy.id.startswith("tech_"):
+            require_technology_sources(sy)
         books = getattr(services, "books", None)
         qa_id = books.deck_ids(sy).get("qa") if books else None
         entry = services.registry.get(qa_id) if qa_id else None
-        parts = []
+        section = next((c.description for c in sy.chapters if lesson in c.lessons), "")
+        parts = [f"ЦЕЛЬ РАЗДЕЛА: {section}\nСОДЕРЖАНИЕ УРОКА: {sy.lesson_details.get(lesson, '')}"]
         art = services.knowledge.get_article(sy.key, lesson)
         if art:
             parts.append("СТАТЬЯ УРОКА:\n" + art["content"][:6000])
@@ -413,6 +424,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
             docs = [s for s in deck_sources(entry, deck) if not s.startswith("vid:")]
             if docs:
                 chunks, _ = retrieve(article_query(entry, lesson), docs, k=5)
+                require_technology_hits(sy, chunks)
                 ctx_text, _ = format_context(chunks, [])
                 parts.append(ctx_text)
         return "\n\n".join(parts)

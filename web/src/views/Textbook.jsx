@@ -79,20 +79,21 @@ export default function Textbook({ user, decks, reloadDecks, onStart, route = {}
 
   const deck = usable.find((d) => d.deck_id === deckId);
   const q = query.trim().toLowerCase();
-  const topics = (book?.topics || []).filter((t) => !q || t.name.toLowerCase().includes(q) || (t.chapter || "").toLowerCase().includes(q));
+  const topics = (book?.topics || []).filter((t) => !q || t.name.toLowerCase().includes(q)
+    || (t.chapter || "").toLowerCase().includes(q) || (t.description || "").toLowerCase().includes(q));
   const readCount = (book?.topics || []).filter((t) => t.read_at).length;
   const chapters = useMemo(() => {
     const out = [];
     for (const t of topics) {
       let ch = out[out.length - 1];
       if (!ch || ch.title !== t.chapter) {
-        ch = { title: t.chapter, items: [] };
+        ch = { title: t.chapter, description: book?.book?.chapter_descriptions?.[t.chapter] || "", items: [] };
         out.push(ch);
       }
       ch.items.push(t);
     }
     return out;
-  }, [topics]);
+  }, [topics, book?.book?.chapter_descriptions]);
   const [openChapters, setOpenChapters] = useState({});
   const currentChapter = book?.topics.find((t) => t.name === topic)?.chapter;
   const isOpen = (title) => !!q || chapters.length === 1 || (openChapters[title] ?? title === (currentChapter ?? chapters[0]?.title));
@@ -210,6 +211,9 @@ export default function Textbook({ user, decks, reloadDecks, onStart, route = {}
                             {ch.items.filter((t) => t.read_at).length}/{ch.items.length}
                           </span>
                         </button>
+                      )}
+                      {ch.description && isOpen(ch.title) && (
+                        <p className="mb-2 px-3 text-xs leading-relaxed text-zinc-500">{ch.description}</p>
                       )}
                       {isOpen(ch.title) &&
                         ch.items.map((t) => (
@@ -712,6 +716,7 @@ function Article({ user, deck, deckId, topic, info, bookInfo, bookDecks = {}, on
                 {info?.chapter ? `${deck?.name} · ${info.chapter}` : deck?.name}
               </div>
               <h2 className="text-2xl font-extrabold tracking-tight sm:text-3xl">{topic}</h2>
+              {info?.description && <p className="mt-2 max-w-3xl text-sm leading-relaxed text-zinc-300">{info.description}</p>}
               <div className="mt-2 flex flex-wrap gap-2">
                 {info && (
                   <button className="chip hover:text-white" onClick={() => onOpenDeck?.("qa", topic)} disabled={!bookDecks.qa} title="Открыть колоду на этом уроке">

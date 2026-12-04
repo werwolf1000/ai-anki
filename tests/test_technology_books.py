@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import requests
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from app.progress import CardProgress, ProgressStore
@@ -22,7 +22,7 @@ from server.interview_scenarios import _track_cards
 from server.interview_training_store import InterviewTrainingStore
 from server.kb_sources import SOURCES, TECHNOLOGY_DOCS, load_pages, sources_for_deck
 from server.knowledge import KnowledgeStore, Page, chunk_page
-from server.syllabus import get_syllabus, syllabus_for
+from server.syllabus import get_syllabus, parse_syllabus, syllabus_for
 from server.textbook import build_router
 from server.tracks import TrackStore, build_router as tracks_router
 
@@ -43,15 +43,23 @@ class TechnologyBooksTest(unittest.TestCase):
                 self.assertEqual((ROOT / "decks/syllabus" / f"tech_{slug}.txt").read_text(encoding="utf-8"), syllabus_text(slug))
                 deck = json.loads((ROOT / "decks" / f"tech-{slug}.json").read_text(encoding="utf-8"))
                 self.assertEqual(deck, build(slug))
-                self.assertGreaterEqual(len(sy.lesson_titles()), 2)
+                self.assertEqual(len(sy.chapters), 4)
+                self.assertGreaterEqual(len(sy.lesson_titles()), 20)
+                self.assertTrue(all(ch.description and len(ch.lessons) >= 5 for ch in sy.chapters))
+                self.assertEqual(len(sy.lesson_details), len(sy.lesson_titles()))
+                self.assertEqual(parse_syllabus(sy.id, sy.to_text()).lesson_details, sy.lesson_details)
                 self.assertNotIn("articles", deck)
-                self.assertEqual(set(sy.lesson_titles()), {card["topic"] for card in deck["cards"]})
+                self.assertTrue({card["topic"] for card in deck["cards"]} <= set(sy.lesson_titles()))
                 source = "docker_docs" if slug == "docker" else "postgresql_docs" if slug == "databases" else "drf_docs" if slug == "drf" else f"{slug}_docs"
                 self.assertIn(source, sources_for_deck("", deck["name"], deck["language"]))
                 self.assertIn(source, SOURCES)
-                for topic in sy.lesson_titles():
+                for topic in {card["topic"] for card in deck["cards"]}:
                     cards = [card for card in deck["cards"] if card["topic"] == topic]
                     self.assertEqual([card["card_type"] for card in cards], ["text", "text", "live_code"])
+        zabbix = get_syllabus("tech_zabbix")
+        self.assertIn("Сбор данных и протоколы", zabbix.chapters[1].title)
+        self.assertIn("Low-Level Discovery", zabbix.lesson_titles())
+        self.assertIn("Автоматизация через Zabbix API", zabbix.lesson_titles())
         for sid in TECHNOLOGY_DOCS:
             self.assertGreaterEqual(len(SOURCES[sid].docs), 2)
             self.assertTrue(all(doc.url.startswith("https://") for doc in SOURCES[sid].docs))
@@ -66,7 +74,9 @@ class TechnologyBooksTest(unittest.TestCase):
                             url="https://redis.io/docs/latest/develop/use-cases/cache-aside/",
                             markdown="## Redis cache and invalidation\n\n" +
                                      "Redis cache-aside stores a value with a TTL. Invalidate the Redis key after updating the primary database. " * 8)
-                llm = SimpleNamespace(stream=lambda _messages: iter(["Redis использует ключи для кеширования. " * 10 + "[1]"]))
+                prompts = []
+                llm = SimpleNamespace(stream=lambda messages: prompts.append(messages) or
+                                      iter(["Redis использует ключи для кеширования. " * 10 + "[1]"]))
                 services = SimpleNamespace(root=ROOT, data_dir=Path(temp), registry=registry,
                                            load_deck=registry.load_deck, _deck_cache={}, _contexts={},
                                            knowledge=knowledge, config={}, pass_score=lambda _ctx: 75,
@@ -76,8 +86,9 @@ class TechnologyBooksTest(unittest.TestCase):
                 services.books.build(sy)
                 ids = services.books.deck_ids(sy)
                 self.assertEqual(set(ids), {"qa", "live"})
-                self.assertTrue(all(count == {"qa": 2, "live": 1}
-                                    for count in services.books.lesson_counts(sy).values()))
+                counts = services.books.lesson_counts(sy)
+                self.assertEqual(sum(count["qa"] for count in counts.values()), 4)
+                self.assertEqual(sum(count["live"] for count in counts.values()), 2)
                 ctx = SimpleNamespace(user=SimpleNamespace(id=1, is_admin=False),
                                       dir=Path(temp), lock=RLock(),
                                       progress=ProgressStore(Path(temp) / "progress.json"))
@@ -95,12 +106,19 @@ class TechnologyBooksTest(unittest.TestCase):
                     book = client.get(f"/api/textbook/{ids['qa']}")
                     self.assertEqual(book.status_code, 200)
                     self.assertFalse(any(topic["has_article"] for topic in book.json()["topics"]))
-                    topic = sy.lesson_titles()[0]
+                    topic = build("redis")["cards"][0]["topic"]
+                    self.assertEqual(book.json()["book"]["chapter_descriptions"][sy.chapters[0].title],
+                                     sy.chapters[0].description)
+                    self.assertEqual(next(t for t in book.json()["topics"] if t["name"] == topic)["description"],
+                                     sy.lesson_details[topic])
                     self.assertIsNone(client.get(f"/api/textbook/{ids['qa']}/article", params={"topic": topic}).json()["article"])
                     self.assertEqual(client.post(f"/api/textbook/{ids['qa']}/article/stream", json={"topic": topic}).status_code, 409)
                     self.assertEqual(client.post(f"/api/textbook/{ids['qa']}/ask", json={"topic": topic, "question": "Redis?"}).status_code, 409)
+                    with self.assertRaises(HTTPException):
+                        services.lesson_context(sy, topic)
                     knowledge.replace_source("redis_docs", 1, chunk_page(page))
                     knowledge.replace_source("wikipedia_ru", 1, chunk_page(page))
+                    self.assertIn(sy.lesson_details[topic], services.lesson_context(sy, topic))
                     book = client.get(f"/api/textbook/{ids['qa']}")
                     self.assertEqual({source["id"] for source in book.json()["sources"]}, {"redis_docs"})
                     article = client.post(f"/api/textbook/{ids['qa']}/article/stream", json={"topic": topic})
@@ -109,8 +127,10 @@ class TechnologyBooksTest(unittest.TestCase):
                     self.assertEqual(events[0]["model"], "test-model")
                     self.assertTrue(any("redis.io" in source["url"] for source in events[0]["sources"]))
                     self.assertIn("Redis", events[1]["text"])
+                    self.assertIn(sy.lesson_details[topic], str(prompts[0]))
                     self.assertIsNotNone(knowledge.get_article(sy.key, topic))
-                    self.assertTrue(client.get(f"/api/textbook/{ids['qa']}").json()["topics"][0]["has_article"])
+                    self.assertTrue(next(t for t in client.get(f"/api/textbook/{ids['qa']}").json()["topics"]
+                                         if t["name"] == topic)["has_article"])
                     answer = client.post(f"/api/textbook/{ids['qa']}/ask", json={"topic": topic, "question": "Как инвалидировать Redis?"})
                     self.assertEqual(answer.status_code, 200)
                     self.assertTrue(any("redis.io" in source["url"] for source in json.loads(answer.text.splitlines()[0])["sources"]))
@@ -206,8 +226,8 @@ class TechnologyBooksTest(unittest.TestCase):
 
     def test_one_unavailable_document_does_not_drop_the_whole_rag_source(self):
         source = replace(SOURCES["elasticsearch_docs"], docs=SOURCES["elasticsearch_docs"].docs[:2])
-        html = ("<main><h1>Elasticsearch analyzer</h1><p>" +
-                "The analyzer splits text into terms for full-text search. " * 12 + "</p></main>").encode()
+        html = ('<article id="markdown-content"><h1>Elasticsearch analyzer</h1><p>' +
+                "The analyzer splits text into terms for full-text search. " * 12 + "</p></article>").encode()
         response = SimpleNamespace(content=html, headers={"content-type": "text/html"})
         log = []
         with patch("server.kb_sources._get", side_effect=[requests.ConnectionError("temporary"), response]):

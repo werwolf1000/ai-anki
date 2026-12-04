@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from server.kb_parsers import DocumentationParseError, parse_document
-from server.kb_sources import SOURCES, WebDoc, fetch_web_doc, load_pages, parse_sphinx_page, python_selected
+from server.kb_sources import SOURCES, TECHNOLOGY_DOCS, WebDoc, fetch_web_doc, load_pages, parse_sphinx_page, python_selected
 from server.knowledge import KnowledgeIndexer, KnowledgeStore, chunk_page
 
 
@@ -27,6 +27,20 @@ INTRO = '<h1>Training example<a class="headerlink" href="#training">¶</a></h1><
     'Training data and validation data have different roles; preprocessing must use training statistics. '
 ) + '</p>'
 CODE = '<div class="highlight-python"><div class="highlight"><pre><span class="linenos">1</span>def train():\n    value = 1\n\n    return value\n</pre></div></div>'
+TECH_WRAPPERS = {
+    "mysql": ('<div id="docs-body"><div class="titlepage"><h4>RAG topic</h4></div>', '</div>', "sql"),
+    "postgresql": ('<div id="docContent"><div class="titlepage"><h2>RAG topic</h2></div>', '</div>', "sql"),
+    "redis": ('<main class="docs"><section class="prose"><h1>RAG topic</h1>', '</section></main>', "bash"),
+    "celery": ('<div class="body"><h1>RAG topic</h1>', '</div>', "python"),
+    "rabbitmq": ('<article><div class="theme-doc-markdown"><header><h1>RAG topic</h1></header>', '</div></article>', "bash"),
+    "kafka": ('<div class="td-content"><h1>RAG topic</h1>', '</div>', "bash"),
+    "clickhouse": ('<div id="content-area"><header><h1>RAG topic</h1></header>', '</div>', "sql"),
+    "elasticsearch": ('<article id="markdown-content"><h1>RAG topic</h1>', '</article>', "json"),
+    "opensearch": ('<div id="main-content"><h1>RAG topic</h1>', '</div>', "json"),
+    "drf": ('<article class="md-content__inner"><h1>RAG topic</h1>', '</article>', "python"),
+    "yii2": ('<div class="guide-content"><h1>RAG topic</h1>', '</div>', "php"),
+    "zabbix": ('<div class="main-content"><h1>RAG topic</h1>', '</div>', "bash"),
+}
 
 
 def document(parser, extra="", intro=INTRO):
@@ -38,6 +52,25 @@ def document(parser, extra="", intro=INTRO):
 
 
 class DocumentationParsersTest(unittest.TestCase):
+    def test_technology_sources_use_site_parsers_and_preserve_article_code(self):
+        content = "<p>" + "The configured service processes events and stores monitoring data. " * 8 + "</p>"
+        for key in TECHNOLOGY_DOCS:
+            source = SOURCES[key]
+            parser = key.removesuffix("_docs")
+            start, end, lang = TECH_WRAPPERS[parser]
+            html = "<nav>GLOBAL_NAV_GARBAGE</nav>" + start + content + "<pre>run example</pre>" + end
+            with self.subTest(source=key):
+                self.assertGreaterEqual(len(source.docs), 8)
+                self.assertTrue(all(doc.parser == parser for doc in source.docs))
+                page = parse_document(parser, html, source.docs[0].url)
+                self.assertIn("RAG topic", page.title)
+                self.assertIn("`" * 3 + lang + "\nrun example", page.markdown)
+                self.assertNotIn("GLOBAL_NAV_GARBAGE", page.markdown)
+                self.assertTrue(chunk_page(page))
+                with self.assertRaises(DocumentationParseError):
+                    parse_document(parser, "<main><h1>RAG topic</h1>" + content + "</main>",
+                                   source.docs[0].url)
+
     def test_each_site_preserves_article_code_and_citation_without_chrome(self):
         for parser in WRAPPERS:
             with self.subTest(parser=parser):
