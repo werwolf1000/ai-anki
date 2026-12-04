@@ -446,6 +446,83 @@ SOURCES: dict[str, KnowledgeSource] = {
 }
 
 
+# Источники самостоятельных технологических учебников. Страницы загружаются и
+# индексируются тем же KnowledgeIndexer, что и документация остальных учебников.
+TECHNOLOGY_DOCS = {
+    "mysql_docs": ("MySQL 8.4", "https://dev.mysql.com/doc/refman/8.4/en/", r"mysql|баз данных", "sql", (
+        ("https://dev.mysql.com/doc/refman/8.4/en/innodb-introduction.html", "InnoDB"),
+        ("https://dev.mysql.com/doc/refman/8.4/en/innodb-index-types.html", "Индексы InnoDB"),
+        ("https://dev.mysql.com/doc/refman/8.4/en/innodb-backup.html", "Резервное копирование InnoDB"),
+        ("https://dev.mysql.com/doc/refman/8.4/en/innodb-and-mysql-replication.html", "Репликация"),
+    )),
+    "postgresql_docs": ("PostgreSQL", "https://www.postgresql.org/docs/current/", r"postgres|баз данных", "sql", (
+        ("https://www.postgresql.org/docs/current/tutorial-join.html", "Соединения таблиц"),
+        ("https://www.postgresql.org/docs/current/indexes-intro.html", "Индексы"),
+        ("https://www.postgresql.org/docs/current/routine-vacuuming.html", "VACUUM"),
+        ("https://www.postgresql.org/docs/current/backup-dump.html", "Резервное копирование"),
+    )),
+    "redis_docs": ("Redis", "https://redis.io/docs/latest/", r"\bredis\b", "bash", (
+        ("https://redis.io/docs/latest/develop/data-types/", "Типы данных"),
+        ("https://redis.io/docs/latest/develop/use-cases/cache-aside/", "Кеширование cache-aside"),
+        ("https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/", "Сохранение данных"),
+    )),
+    "celery_docs": ("Celery", "https://docs.celeryq.dev/en/stable/", r"\bcelery\b", "python", (
+        ("https://docs.celeryq.dev/en/stable/userguide/tasks.html", "Задачи и повторы"),
+        ("https://docs.celeryq.dev/en/stable/userguide/routing.html", "Маршрутизация"),
+        ("https://docs.celeryq.dev/en/stable/userguide/monitoring.html", "Мониторинг"),
+    )),
+    "rabbitmq_docs": ("RabbitMQ", "https://www.rabbitmq.com/docs", r"\brabbitmq\b", "bash", (
+        ("https://www.rabbitmq.com/docs/exchanges", "Обменники и маршрутизация"),
+        ("https://www.rabbitmq.com/docs/dlx", "Dead letter exchanges"),
+        ("https://www.rabbitmq.com/docs/reliability", "Надёжность доставки"),
+    )),
+    "kafka_docs": ("Apache Kafka", "https://kafka.apache.org/documentation/", r"\bkafka\b", "bash", (
+        ("https://kafka.apache.org/44/getting-started/quickstart/", "Начало работы"),
+        ("https://kafka.apache.org/44/design/design/", "Устройство Kafka"),
+        ("https://kafka.apache.org/44/operations/monitoring/", "Мониторинг"),
+    )),
+    "clickhouse_docs": ("ClickHouse", "https://clickhouse.com/docs/", r"\bclickhouse\b", "sql", (
+        ("https://clickhouse.com/docs/get-started/about/intro", "Аналитическая база данных"),
+        ("https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/mergetree", "MergeTree"),
+        ("https://clickhouse.com/docs/reference/statements/select", "Запросы SELECT"),
+    )),
+    "elasticsearch_docs": ("Elasticsearch", "https://www.elastic.co/docs", r"\belasticsearch\b", "json", (
+        ("https://www.elastic.co/docs/manage-data/data-store/mapping", "Mapping"),
+        ("https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/analyzer", "Анализаторы"),
+        ("https://www.elastic.co/docs/manage-data/data-store/aliases", "Псевдонимы индексов"),
+    )),
+    "opensearch_docs": ("OpenSearch", "https://docs.opensearch.org/latest/", r"\bopensearch\b", "json", (
+        ("https://docs.opensearch.org/latest/mappings/", "Mapping"),
+        ("https://docs.opensearch.org/latest/analyzers/", "Анализаторы"),
+        ("https://docs.opensearch.org/latest/im-plugin/index-alias/", "Псевдонимы индексов"),
+    )),
+    "drf_docs": ("Django REST Framework", "https://www.django-rest-framework.org/", r"django rest framework", "python", (
+        ("https://www.django-rest-framework.org/api-guide/serializers/", "Сериализаторы"),
+        ("https://www.django-rest-framework.org/api-guide/permissions/", "Права доступа"),
+        ("https://www.django-rest-framework.org/api-guide/viewsets/", "ViewSets"),
+    )),
+    "yii2_docs": ("Yii 2", "https://www.yiiframework.com/doc/guide/2.0/en/", r"\byii2\b", "php", (
+        ("https://www.yiiframework.com/doc/guide/2.0/en/db-active-record", "Active Record"),
+        ("https://www.yiiframework.com/doc/guide/2.0/en/db-migrations", "Миграции"),
+        ("https://www.yiiframework.com/doc/guide/2.0/en/security-authorization", "Авторизация"),
+        ("https://www.yiiframework.com/doc/guide/2.0/en/rest-quick-start", "REST API"),
+    )),
+    "zabbix_docs": ("Zabbix", "https://www.zabbix.com/documentation/current/en/manual", r"\bzabbix\b", "bash", (
+        ("https://www.zabbix.com/documentation/current/en/manual/config/items/item", "Элементы данных"),
+        ("https://www.zabbix.com/documentation/current/en/manual/config/triggers", "Триггеры"),
+        ("https://www.zabbix.com/documentation/current/en/manual/config/templates/template", "Шаблоны"),
+    )),
+}
+
+for _sid, (_title, _homepage, _match, _lang, _pages) in TECHNOLOGY_DOCS.items():
+    SOURCES[_sid] = KnowledgeSource(
+        id=_sid, title=f"{_title} — официальная документация", homepage=_homepage,
+        description="Выбранные разделы официальной документации для учебника и поиска по RAG.",
+        match=_match, kind="web", lang=_lang,
+        docs=tuple(WebDoc(url, title) for url, title in _pages),
+    )
+
+
 def sources_for_deck(deck_id: str, name: str, language: str) -> list[str]:
     hay = f"{deck_id} {name} {language}".lower()
     return [s.id for s in SOURCES.values() if re.search(s.match, hay)]
@@ -531,9 +608,14 @@ def load_pages(
     if src.kind == "web":
         for i, doc in enumerate(src.docs, 1):
             say(f"Скачиваю {doc.url}")
-            page = fetch_web_doc(doc)
-            if page:
-                pages.append(page)
+            try:
+                page = fetch_web_doc(doc)
+                if page:
+                    pages.append(page)
+                else:
+                    say(f"Пустая страница: {doc.url}")
+            except (requests.RequestException, ValueError) as exc:
+                say(f"Страница пропущена: {doc.url} ({exc})")
             tick(i, len(src.docs))
         return pages
     if src.kind == "wikipedia":

@@ -207,9 +207,9 @@ function KnowledgePanel({ isAdmin }) {
     }
   }
 
-  async function generateArticles() {
+  async function generateArticles(group = "") {
     try {
-      const r = await api("/api/textbook/generate-all", { method: "POST", body: {} });
+      const r = await api("/api/textbook/generate-all", { method: "POST", body: { group } });
       toast(`В очереди тем: ${r.queued}`, "success");
       setSt(await api("/api/knowledge/status"));
     } catch (e) {
@@ -224,9 +224,25 @@ function KnowledgePanel({ isAdmin }) {
 
   if (!st) return null;
   const job = st.job;
+  const technologySources = st.sources.filter((source) => source.group === "technology");
+  const technologyLoaded = technologySources.filter((source) => source.chunks > 0).length;
   return (
     <Section icon={Database} title="База знаний учебника (RAG)" delay={0.18}>
       <div className="space-y-4">
+        {isAdmin && technologySources.length > 0 && (
+          <div className="rounded-xl border border-violet-500/20 bg-violet-500/[0.06] p-4">
+            <div className="font-semibold">Учебники по технологиям</div>
+            <p className="mt-1 text-xs text-zinc-400">Загружено источников: {technologyLoaded}/{technologySources.length}. Сначала загрузите документацию, затем создайте статьи по ней.</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button className="btn-ghost" disabled={job.running} onClick={() => rebuild(true, "technology")}>
+                <DownloadCloud className="h-4 w-4" /> Загрузить источники технологий
+              </button>
+              <button className="btn-ghost" disabled={st.articles?.running || job.running || technologyLoaded < technologySources.length} onClick={() => generateArticles("technology")}>
+                <Sparkles className="h-4 w-4" /> Написать статьи технологий
+              </button>
+            </div>
+          </div>
+        )}
         {st.sources.map((s) => {
           const pct = s.chunks ? s.embedded / s.chunks : 0;
           return (
@@ -289,7 +305,7 @@ function KnowledgePanel({ isAdmin }) {
               {isAdmin && (st.articles.running ? (
                 <button className="btn-ghost" onClick={stopArticles}><Square className="h-4 w-4" /> Остановить</button>
               ) : (
-                <button className="btn-ghost" disabled={st.articles.topics_written >= st.articles.topics_total} onClick={generateArticles}>
+                <button className="btn-ghost" disabled={st.articles.topics_written >= st.articles.topics_total} onClick={() => generateArticles()}>
                   <Sparkles className="h-4 w-4" /> Написать недостающие
                 </button>
               ))}

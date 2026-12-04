@@ -13,11 +13,10 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from server.card_targets import card_targets
-from server.bundled_books import bundled_article
-from server.kb_sources import SOURCES, deck_vocab, sources_for_deck
+from server.kb_sources import SOURCES, TECHNOLOGY_DOCS, deck_vocab, sources_for_deck
 from server.knowledge import ARTICLE_SYSTEM, ASK_SYSTEM, ThinkFilter, format_context, hybrid_search
 from server.services import AppServices, UserContext
-from server.syllabus import CardIndex, main_topic, stems, syllabus_for
+from server.syllabus import CardIndex, all_syllabi, get_syllabus, main_topic, stems, syllabus_for
 
 # Порог косинусного сходства «урок ↔ фрагмент видео» (qwen3-embedding): своя тема 0.63–0.80,
 # соседние темы ≤ 0.48, посторонние ≤ 0.41 — видео ниже порога в статью не попадают.
@@ -28,6 +27,7 @@ QUERY_INSTRUCT = "Instruct: Given a study topic, retrieve relevant passages from
 
 class GenerateAllIn(BaseModel):
     deck_id: str = ""  # пусто — все колоды
+    group: str = ""  # technology — только технологические учебники
     regenerate: bool = False
 
 
@@ -178,11 +178,36 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         return card_index(entry, deck).rank(topic, chapter, limit=8)
 
     def deck_sources(entry, deck) -> list[str]:
-        stats = services.knowledge.stats()
-        docs = [s for s in sources_for_deck(entry.deck_id, entry.name, deck.language) if stats.get(s, {}).get("chunks")]
         sy = book_of(entry)
+        stats = services.knowledge.stats()
+        candidates = (technology_source_ids(sy) if sy and sy.id.startswith("tech_")
+                      else sources_for_deck(entry.deck_id, entry.name, deck.language))
+        docs = [s for s in candidates if stats.get(s, {}).get("chunks")]
         videos = getattr(services, "videos", None)
         return docs + (videos.sources_for_book(sy.id) if sy and videos else [])
+
+    def technology_source_ids(sy) -> list[str]:
+        if not sy or not sy.id.startswith("tech_"):
+            return []
+        selected = [sid for sid in sources_for_deck("", sy.title, sy.lang)
+                    if sid in TECHNOLOGY_DOCS or sid == "docker_docs"]
+        if sy.id == "tech_celery":
+            selected.append("rabbitmq_docs")
+        return selected
+
+    def missing_technology_sources(sy) -> list[str]:
+        stats = services.knowledge.stats()
+        return [sid for sid in technology_source_ids(sy) if not stats.get(sid, {}).get("chunks")]
+
+    def require_technology_sources(sy) -> None:
+        missing = missing_technology_sources(sy)
+        if missing:
+            raise HTTPException(409, "Сначала загрузите источники RAG: " + ", ".join(SOURCES[sid].title for sid in missing))
+
+    def require_technology_hits(sy, chunks: list[dict]) -> None:
+        required = set(technology_source_ids(sy))
+        if required and not any(chunk["source"] in required for chunk in chunks):
+            raise HTTPException(409, "В базе знаний не найдено фрагментов документации по этой теме")
 
     def all_deck_topics(with_vocab: bool = False) -> list[dict]:
         out = []
@@ -204,7 +229,10 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         """Учебники без повторов: программа (общая для нескольких колод) или темы колоды."""
         out: list[dict] = []
         seen: set[str] = set()
+        hidden = services.books.hidden() if getattr(services, "books", None) else set()
         for entry in sorted(services.registry.entries, key=lambda e: e.is_live_coding):
+            if entry.deck_id in hidden:
+                continue
             sy = book_of(entry)
             key = sy.key if sy else entry.deck_id
             if key in seen:
@@ -300,9 +328,6 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         key = sy.key if sy else deck_id
         marks = read_marks(ctx).get(key, {})
         written = services.knowledge.articles_for_deck(key)
-        if sy and sy.id.startswith("tech_"):
-            written |= {lesson for lesson in sy.lesson_titles()
-                        if bundled_article(services.root, sy, lesson)}
         topics = []
         books = getattr(services, "books", None)
         decks = books.deck_ids(sy) if (sy and books) else {}
@@ -380,7 +405,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         qa_id = books.deck_ids(sy).get("qa") if books else None
         entry = services.registry.get(qa_id) if qa_id else None
         parts = []
-        art = services.knowledge.get_article(sy.key, lesson) or bundled_article(services.root, sy, lesson)
+        art = services.knowledge.get_article(sy.key, lesson)
         if art:
             parts.append("СТАТЬЯ УРОКА:\n" + art["content"][:6000])
         if entry:
@@ -459,7 +484,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
     @r.get("/api/textbook/{deck_id}/article")
     def get_article(deck_id: str, topic: str, ctx: UserContext = Depends(current_ctx)) -> dict:
         key = entry_key(deck_id)
-        art = services.knowledge.get_article(key, topic) or bundled_article(services.root, book_of(services.registry.get(deck_id)), topic)
+        art = services.knowledge.get_article(key, topic)
         marks = read_marks(ctx).get(key, {})
         return {"article": art, "read_at": marks.get(topic)}
 
@@ -593,12 +618,13 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
     @r.post("/api/textbook/{deck_id}/article/stream")
     def stream_article(deck_id: str, body: ArticleIn, ctx: UserContext = Depends(current_ctx)) -> StreamingResponse:
         entry, deck = deck_and_entry(deck_id)
+        sy = book_of(entry)
         topic = body.topic.strip()
         cards = lesson_cards(entry, deck, topic)
         if cards is None:
             raise HTTPException(404, "В учебнике нет такой темы")
         key = book_key(entry)
-        cached = services.knowledge.get_article(key, topic) or bundled_article(services.root, book_of(entry), topic)
+        cached = services.knowledge.get_article(key, topic)
         if cached and not body.regenerate:
             srcs = attach_videos(entry, deck, topic, cards, cached)
 
@@ -608,7 +634,9 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
                 yield _ndjson({"type": "done", "cached": True})
             return StreamingResponse(replay(), media_type="application/x-ndjson")
 
+        require_technology_sources(sy)
         system, user_prompt, sources, mode = article_prompt(entry, deck, topic, cards)
+        require_technology_hits(sy, sources)
 
         def save(content: str) -> None:
             content = clean_video_markers(strip_title(content, topic), sources)
@@ -622,9 +650,11 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         question = body.question.strip()
         if not question:
             raise HTTPException(400, "Пустой вопрос")
+        require_technology_sources(book_of(entry))
         topic = body.topic.strip()
         chunks, mode = retrieve(f"{topic}. {question}", deck_sources(entry, deck), k=6, video_query=question,
                                 lesson=(entry, topic) if topic else None)
+        require_technology_hits(book_of(entry), chunks)
         cards = (lesson_cards(entry, deck, topic) or []) if topic else []
         ctx_text, sources = format_context(chunks, [{"question": c.question, "reference": c.reference} for c in cards], card_limit=8)
         user_prompt = f"Колода: {entry.name}\nТема: {topic or '—'}\n\n{ctx_text}\n\nВОПРОС: {question}"
@@ -641,6 +671,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         if cards is None:
             return False
         system, user_prompt, sources, _mode = article_prompt(entry, deck, topic, cards)
+        require_technology_hits(book_of(entry), sources)
         filt = ThinkFilter()
         parts: list[str] = []
         for piece in services.textbook_llm().stream(
@@ -667,8 +698,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
                 if entry is None:
                     batch.done += 1
                     continue
-                if not regenerate and (services.knowledge.get_article(book_key(entry), topic)
-                                       or bundled_article(services.root, book_of(entry), topic)):
+                if not regenerate and services.knowledge.get_article(book_key(entry), topic):
                     batch.done += 1
                     continue
                 batch.current = f"{entry.name} › {topic}"
@@ -704,7 +734,25 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
     def generate_all(body: GenerateAllIn, ctx: UserContext = Depends(current_ctx)) -> dict:
         if not ctx.user.is_admin:
             raise HTTPException(403, "Только для администратора")
-        books = all_books()
+        if body.group not in ("", "technology"):
+            raise HTTPException(400, "Неизвестная группа учебников")
+        if body.group == "technology":
+            books = []
+            for sy in all_syllabi():
+                if not sy.id.startswith("tech_"):
+                    continue
+                ids = services.books.deck_ids(sy) if getattr(services, "books", None) else {}
+                entry = services.registry.find_by_path(services.root / "decks" / f"tech-{sy.id.removeprefix('tech_')}.json")
+                deck_id = ids.get("qa") or (entry.deck_id if entry else "")
+                if deck_id:
+                    books.append({"key": sy.key, "id": deck_id, "topics": sy.lesson_titles()})
+            missing = sorted({sid for sy in all_syllabi() if sy.id.startswith("tech_")
+                              for sid in missing_technology_sources(sy)})
+            if missing:
+                raise HTTPException(409, "Сначала загрузите источники RAG: " + ", ".join(SOURCES[sid].title for sid in missing))
+        else:
+            books = [d for d in all_books() if not d["key"].startswith("book:tech_")
+                     or not missing_technology_sources(get_syllabus(d["key"].removeprefix("book:")))]
         if body.deck_id:
             key = entry_key(body.deck_id)
             books = [d | {"id": body.deck_id} for d in books if d["key"] == key]
@@ -742,6 +790,7 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
                 {
                     "id": s.id,
                     "title": s.title,
+                    "group": "technology" if s.id in TECHNOLOGY_DOCS or s.id == "docker_docs" else "",
                     "url": s.homepage,
                     "description": s.description,
                     "pages": stats.get(s.id, {}).get("pages", 0),
@@ -761,8 +810,8 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
     def knowledge_rebuild(body: RebuildIn, ctx: UserContext = Depends(current_ctx)) -> dict:
         if not ctx.user.is_admin:
             raise HTTPException(403, "Только для администратора")
-        if body.source_id == "all":
-            ids = list(SOURCES)
+        if body.source_id in ("all", "technology"):
+            ids = list(SOURCES) if body.source_id == "all" else [*TECHNOLOGY_DOCS, "docker_docs"]
             if not body.download:  # довекторизовать только уже загруженные
                 stats = services.knowledge.stats()
                 ids = [s for s in ids if stats.get(s, {}).get("chunks")]
@@ -771,7 +820,8 @@ def build_router(services: AppServices, current_ctx: Callable[..., UserContext])
         else:
             raise HTTPException(400, "Неизвестный источник")
         started = services.indexer.start(
-            ids, services.rag_client(), services.embed_model(), download=body.download, context={"decks": all_deck_topics(with_vocab=True)}
+            ids, services.rag_client(), services.embed_model(), download=body.download,
+            context={"decks": all_deck_topics(with_vocab=True)} if body.download and "wikipedia_ru" in ids else {},
         )
         if not started:
             raise HTTPException(409, "Индексация уже идёт")

@@ -354,12 +354,12 @@ def build(slug: str) -> dict:
                       "card_type": "live_code", "language": code_language})
     if len(articles) < 2 or len(cards) != len(articles) * 3:
         raise ValueError(f"{slug}: expected at least two lessons with three cards each")
-    return {"name": title, "language": language, "articles": articles, "cards": cards}
+    return {"name": title, "language": language, "cards": cards}
 
 
 def syllabus_text(slug: str) -> str:
     title, language, _ = BOOKS[slug]
-    topics = list(build(slug)["articles"])
+    topics = list(dict.fromkeys(card["topic"] for card in build(slug)["cards"]))
     return (f"title: {title}\nmatch: tech-{slug}\nkind: code\nlang: {language}\n"
             f"# 1. Основы и принципы\n{topics[0]}\n"
             f"# 2. Применение и эксплуатация\n" + "\n".join(topics[1:]) + "\n")

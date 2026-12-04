@@ -1,6 +1,7 @@
 """Standalone technology books, profession links, and progress migration."""
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import RLock
@@ -8,6 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import requests
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -15,10 +17,11 @@ from app.progress import CardProgress, ProgressStore
 from app.registry import DeckRegistry, deck_id_for_path
 from decks.generate_technology_books import BOOKS, _legacy_build, build, syllabus_text
 from server.book_decks import BookDecks
-from server.bundled_books import bundled_article
 from server.interview_plans import build_plan
 from server.interview_scenarios import _track_cards
 from server.interview_training_store import InterviewTrainingStore
+from server.kb_sources import SOURCES, TECHNOLOGY_DOCS, load_pages, sources_for_deck
+from server.knowledge import KnowledgeStore, Page, chunk_page
 from server.syllabus import get_syllabus, syllabus_for
 from server.textbook import build_router
 from server.tracks import TrackStore, build_router as tracks_router
@@ -28,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class TechnologyBooksTest(unittest.TestCase):
-    def test_every_technology_has_its_own_book_articles_and_cards(self):
+    def test_every_technology_has_its_own_rag_source_and_cards(self):
         tracks = {item["id"]: item for item in json.loads((ROOT / "decks/tracks.json").read_text(encoding="utf-8"))["tracks"]}
         linked = {book for track in tracks.values() for book in track.get("supplement_books", [])}
         self.assertEqual(linked, {f"tech_{slug}" for slug in BOOKS})
@@ -41,23 +44,33 @@ class TechnologyBooksTest(unittest.TestCase):
                 deck = json.loads((ROOT / "decks" / f"tech-{slug}.json").read_text(encoding="utf-8"))
                 self.assertEqual(deck, build(slug))
                 self.assertGreaterEqual(len(sy.lesson_titles()), 2)
-                self.assertEqual(set(sy.lesson_titles()), set(deck["articles"]))
+                self.assertNotIn("articles", deck)
+                self.assertEqual(set(sy.lesson_titles()), {card["topic"] for card in deck["cards"]})
+                source = "docker_docs" if slug == "docker" else "postgresql_docs" if slug == "databases" else "drf_docs" if slug == "drf" else f"{slug}_docs"
+                self.assertIn(source, sources_for_deck("", deck["name"], deck["language"]))
+                self.assertIn(source, SOURCES)
                 for topic in sy.lesson_titles():
-                    self.assertGreater(len(bundled_article(ROOT, sy, topic)["content"]), 500)
                     cards = [card for card in deck["cards"] if card["topic"] == topic]
                     self.assertEqual([card["card_type"] for card in cards], ["text", "text", "live_code"])
-                self.assertIsNone(bundled_article(ROOT, sy, "Несуществующая тема"))
+        for sid in TECHNOLOGY_DOCS:
+            self.assertGreaterEqual(len(SOURCES[sid].docs), 2)
+            self.assertTrue(all(doc.url.startswith("https://") for doc in SOURCES[sid].docs))
 
     def test_book_is_visible_in_textbook_profession_and_interview_plan(self):
         with TemporaryDirectory() as temp:
             with patch.dict(os.environ, {"AI_ANKI_SYLLABUS_DIR": str(Path(temp) / "syllabus")}):
                 registry = DeckRegistry(Path(temp) / "registry.json", ROOT / "decks", Path(temp) / "decks")
                 registry.load()
-                knowledge = SimpleNamespace(stats=lambda: {}, articles_for_deck=lambda _key: set(),
-                                            get_article=lambda _key, _topic: None)
+                knowledge = KnowledgeStore(Path(temp) / "knowledge.db")
+                page = Page(name="redis-cache", title="Redis cache and invalidation",
+                            url="https://redis.io/docs/latest/develop/use-cases/cache-aside/",
+                            markdown="## Redis cache and invalidation\n\n" +
+                                     "Redis cache-aside stores a value with a TTL. Invalidate the Redis key after updating the primary database. " * 8)
+                llm = SimpleNamespace(stream=lambda _messages: iter(["Redis использует ключи для кеширования. " * 10 + "[1]"]))
                 services = SimpleNamespace(root=ROOT, data_dir=Path(temp), registry=registry,
                                            load_deck=registry.load_deck, _deck_cache={}, _contexts={},
-                                           knowledge=knowledge, config={}, pass_score=lambda _ctx: 75)
+                                           knowledge=knowledge, config={}, pass_score=lambda _ctx: 75,
+                                           textbook_llm=lambda: llm, textbook_model=lambda: "test-model")
                 services.books = BookDecks(services)
                 sy = get_syllabus("tech_redis")
                 services.books.build(sy)
@@ -81,13 +94,26 @@ class TechnologyBooksTest(unittest.TestCase):
                     self.assertIn("tech_drf", {book["id"] for book in track["supplement_books"]})
                     book = client.get(f"/api/textbook/{ids['qa']}")
                     self.assertEqual(book.status_code, 200)
-                    self.assertTrue(all(topic["has_article"] for topic in book.json()["topics"]))
+                    self.assertFalse(any(topic["has_article"] for topic in book.json()["topics"]))
                     topic = sy.lesson_titles()[0]
+                    self.assertIsNone(client.get(f"/api/textbook/{ids['qa']}/article", params={"topic": topic}).json()["article"])
+                    self.assertEqual(client.post(f"/api/textbook/{ids['qa']}/article/stream", json={"topic": topic}).status_code, 409)
+                    self.assertEqual(client.post(f"/api/textbook/{ids['qa']}/ask", json={"topic": topic, "question": "Redis?"}).status_code, 409)
+                    knowledge.replace_source("redis_docs", 1, chunk_page(page))
+                    knowledge.replace_source("wikipedia_ru", 1, chunk_page(page))
+                    book = client.get(f"/api/textbook/{ids['qa']}")
+                    self.assertEqual({source["id"] for source in book.json()["sources"]}, {"redis_docs"})
                     article = client.post(f"/api/textbook/{ids['qa']}/article/stream", json={"topic": topic})
                     self.assertEqual(article.status_code, 200)
                     events = [json.loads(line) for line in article.text.splitlines()]
-                    self.assertEqual(events[0]["model"], "Редакция AI Anki")
+                    self.assertEqual(events[0]["model"], "test-model")
+                    self.assertTrue(any("redis.io" in source["url"] for source in events[0]["sources"]))
                     self.assertIn("Redis", events[1]["text"])
+                    self.assertIsNotNone(knowledge.get_article(sy.key, topic))
+                    self.assertTrue(client.get(f"/api/textbook/{ids['qa']}").json()["topics"][0]["has_article"])
+                    answer = client.post(f"/api/textbook/{ids['qa']}/ask", json={"topic": topic, "question": "Как инвалидировать Redis?"})
+                    self.assertEqual(answer.status_code, 200)
+                    self.assertTrue(any("redis.io" in source["url"] for source in json.loads(answer.text.splitlines()[0])["sources"]))
 
                     store = InterviewTrainingStore(Path(temp) / "training.db", ROOT / "decks/tracks.json")
                     try:
@@ -108,6 +134,7 @@ class TechnologyBooksTest(unittest.TestCase):
                         store.db.close()
                 finally:
                     track_store._db.close()
+                    knowledge._db.close()
 
     def test_old_market_book_is_hidden_and_progress_migrates(self):
         with TemporaryDirectory() as temp:
@@ -142,6 +169,52 @@ class TechnologyBooksTest(unittest.TestCase):
                 self.assertTrue(books.migrate_progress(progress))
                 self.assertEqual(progress.data[ids["qa"]][card_id].attempts, 3)
                 self.assertEqual(progress.data[ids["qa"]][second_id].attempts, 2)
+
+    def test_technology_group_indexes_only_related_sources_and_articles(self):
+        with TemporaryDirectory() as temp:
+            with patch.dict(os.environ, {"AI_ANKI_SYLLABUS_DIR": str(Path(temp) / "syllabus")}):
+                registry = DeckRegistry(Path(temp) / "registry.json", ROOT / "decks", Path(temp) / "decks")
+                registry.load()
+                selected = []
+                indexer = SimpleNamespace(start=lambda ids, *_args, **_kwargs: selected.extend(ids) or True)
+                knowledge = KnowledgeStore(Path(temp) / "knowledge.db")
+                services = SimpleNamespace(root=ROOT, data_dir=Path(temp), registry=registry,
+                                           load_deck=registry.load_deck, _deck_cache={}, _contexts={},
+                                           knowledge=knowledge, indexer=indexer, config={},
+                                           rag_client=lambda: None, embed_model=lambda: "test-embed")
+                services.books = BookDecks(services)
+                ctx = SimpleNamespace(user=SimpleNamespace(id=1, is_admin=True), dir=Path(temp), lock=RLock())
+                app = FastAPI()
+                app.include_router(build_router(services, lambda: ctx))
+                client = TestClient(app)
+                try:
+                    response = client.post("/api/knowledge/rebuild", json={"source_id": "technology"})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(set(selected), {*TECHNOLOGY_DOCS, "docker_docs"})
+                    self.assertEqual(client.post("/api/textbook/generate-all", json={"group": "technology"}).status_code, 409)
+                    page = Page(name="documentation", title="Technology documentation", url="https://example.test/docs",
+                                markdown="## Technology documentation\n\n" + "official source for technology lessons " * 12)
+                    for sid in (*TECHNOLOGY_DOCS, "docker_docs"):
+                        knowledge.replace_source(sid, 1, chunk_page(page))
+                    fake_threading = SimpleNamespace(Thread=lambda *_args, **_kwargs: SimpleNamespace(start=lambda: None))
+                    with patch("server.textbook.threading", fake_threading):
+                        response = client.post("/api/textbook/generate-all", json={"group": "technology"})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.json()["queued"], sum(len(get_syllabus(f"tech_{slug}").lesson_titles()) for slug in BOOKS))
+                finally:
+                    knowledge._db.close()
+
+    def test_one_unavailable_document_does_not_drop_the_whole_rag_source(self):
+        source = replace(SOURCES["elasticsearch_docs"], docs=SOURCES["elasticsearch_docs"].docs[:2])
+        html = ("<main><h1>Elasticsearch analyzer</h1><p>" +
+                "The analyzer splits text into terms for full-text search. " * 12 + "</p></main>").encode()
+        response = SimpleNamespace(content=html, headers={"content-type": "text/html"})
+        log = []
+        with patch("server.kb_sources._get", side_effect=[requests.ConnectionError("temporary"), response]):
+            pages = load_pages(source, log.append, lambda *_args: None)
+        self.assertEqual(len(pages), 1)
+        self.assertTrue(any("пропущена" in message for message in log))
+        self.assertTrue(chunk_page(pages[0]))
 
     def test_all_books_build_separate_question_and_practice_decks(self):
         with TemporaryDirectory() as temp:
