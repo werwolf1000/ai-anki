@@ -35,6 +35,7 @@ class TechnologyBooksTest(unittest.TestCase):
         tracks = {item["id"]: item for item in json.loads((ROOT / "decks/tracks.json").read_text(encoding="utf-8"))["tracks"]}
         linked = {book for track in tracks.values() for book in track.get("supplement_books", [])}
         self.assertEqual(linked, {f"tech_{slug}" for slug in BOOKS})
+        chapter_counts = set()
         for slug in BOOKS:
             with self.subTest(slug=slug):
                 sy = get_syllabus(f"tech_{slug}")
@@ -43,8 +44,12 @@ class TechnologyBooksTest(unittest.TestCase):
                 self.assertEqual((ROOT / "decks/syllabus" / f"tech_{slug}.txt").read_text(encoding="utf-8"), syllabus_text(slug))
                 deck = json.loads((ROOT / "decks" / f"tech-{slug}.json").read_text(encoding="utf-8"))
                 self.assertEqual(deck, build(slug))
-                self.assertEqual(len(sy.chapters), 4)
-                self.assertGreaterEqual(len(sy.lesson_titles()), 20)
+                chapter_counts.add(len(sy.chapters))
+                self.assertGreaterEqual(len(sy.chapters), 10)
+                self.assertGreaterEqual(len(sy.lesson_titles()), 50)
+                self.assertEqual(len(sy.lesson_titles()), len(set(sy.lesson_titles())))
+                self.assertEqual([chapter.title.split(".", 1)[0] for chapter in sy.chapters],
+                                 [str(number) for number in range(1, len(sy.chapters) + 1)])
                 self.assertTrue(all(ch.description and len(ch.lessons) >= 5 for ch in sy.chapters))
                 self.assertEqual(len(sy.lesson_details), len(sy.lesson_titles()))
                 self.assertEqual(parse_syllabus(sy.id, sy.to_text()).lesson_details, sy.lesson_details)
@@ -56,6 +61,7 @@ class TechnologyBooksTest(unittest.TestCase):
                 for topic in {card["topic"] for card in deck["cards"]}:
                     cards = [card for card in deck["cards"] if card["topic"] == topic]
                     self.assertEqual([card["card_type"] for card in cards], ["text", "text", "live_code"])
+        self.assertGreater(len(chapter_counts), 1)
         zabbix = get_syllabus("tech_zabbix")
         self.assertIn("Сбор данных и протоколы", zabbix.chapters[1].title)
         self.assertIn("Low-Level Discovery", zabbix.lesson_titles())
@@ -129,6 +135,13 @@ class TechnologyBooksTest(unittest.TestCase):
                     self.assertIn("Redis", events[1]["text"])
                     self.assertIn(sy.lesson_details[topic], str(prompts[0]))
                     self.assertIsNotNone(knowledge.get_article(sy.key, topic))
+                    expanded_topic = "Cache-aside"
+                    self.assertIn(expanded_topic, sy.lesson_titles())
+                    self.assertIn(sy.lesson_details[expanded_topic], services.lesson_context(sy, expanded_topic))
+                    expanded_article = client.post(f"/api/textbook/{ids['qa']}/article/stream",
+                                                   json={"topic": expanded_topic})
+                    self.assertEqual(expanded_article.status_code, 200)
+                    self.assertIsNotNone(knowledge.get_article(sy.key, expanded_topic))
                     self.assertTrue(next(t for t in client.get(f"/api/textbook/{ids['qa']}").json()["topics"]
                                          if t["name"] == topic)["has_article"])
                     answer = client.post(f"/api/textbook/{ids['qa']}/ask", json={"topic": topic, "question": "Как инвалидировать Redis?"})

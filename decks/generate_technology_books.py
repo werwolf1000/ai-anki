@@ -8,7 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from decks.technology_curricula import OUTLINES
+from decks.technology_curricula import course_outline
 from decks.technology_extra import EXTRAS
 
 
@@ -360,7 +360,7 @@ def build(slug: str) -> dict:
 
 def syllabus_text(slug: str) -> str:
     title, language, _ = BOOKS[slug]
-    outline = OUTLINES[slug].strip()
+    outline = course_outline(slug)
     titles = {line.partition(" :: ")[0] for line in outline.splitlines()
               if line and not line.startswith(("#", ">"))}
     missing = {card["topic"] for card in build(slug)["cards"]} - titles

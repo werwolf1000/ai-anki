@@ -408,6 +408,10 @@ class InterviewScenarioTest(unittest.TestCase):
 
         with TemporaryDirectory() as temp:
             store = InterviewTrainingStore(Path(temp) / "training.db", ROOT / "decks" / "tracks.json")
+            store.add_question(None, {"profession_id": "track:python", "company_name": "", "grade": "",
+                "section": "practice", "language": "python", "question": "Напишите функцию на Python.",
+                "reference": "Функция возвращает результат.", "source_kind": "manual",
+                "source_url": "", "license": "", "checks": ""})
             worker = FakeWorker()
             current = SimpleNamespace(user=SimpleNamespace(id=1, is_admin=False))
 

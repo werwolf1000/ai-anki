@@ -4,6 +4,10 @@
 # большой раздел, > его цель, «урок :: содержание урока».
 """
 
+import re
+
+from decks.technology_course_extensions import ADDITIONAL_OUTLINES
+
 OUTLINES = {
     "databases": """# 1. Модели данных и начало работы
 > Понять, как выбирать хранилище, описывать сущности и не терять целостность данных.
@@ -399,3 +403,19 @@ Low-Level Discovery :: Обнаружение файловых систем, с�
 Zabbix: шаблоны, обнаружение и ёмкость системы :: Повторное использование шаблонов, LLD и планирование роста.
 Обслуживание и обновление :: LTS-миграции, обновление шаблонов и обслуживание базы данных.""",
 }
+
+
+def course_outline(slug: str) -> str:
+    """Собрать курс из исходных и тематических глав без фиксированного числа разделов."""
+    base = re.findall(r"(?ms)^# .*?(?=^# |\Z)", OUTLINES[slug].strip())
+    additions = ADDITIONAL_OUTLINES[slug]
+    invalid_positions = set(additions) - set(range(1, len(base) + 1))
+    if invalid_positions:
+        raise ValueError(f"{slug}: неизвестные позиции дополнительных глав: {invalid_positions}")
+    sections = []
+    for position, section in enumerate(base, start=1):
+        sections.append(section.strip())
+        sections.extend(part.strip() for part in re.findall(
+            r"(?ms)^# .*?(?=^# |\Z)", additions.get(position, "").strip()))
+    return "\n".join(re.sub(r"^# (?:\d+\.\s*)?", f"# {number}. ", section, count=1)
+                     for number, section in enumerate(sections, start=1))
